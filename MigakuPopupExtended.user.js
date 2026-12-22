@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.6.1
+// @version      0.7.0
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
@@ -57,7 +57,7 @@
   const DAY = 86400000;
   const SINGLE = /^\p{Unified_Ideograph}$/u;
   const menu = typeof GM_registerMenuCommand === 'function' ? GM_registerMenuCommand : null;
-  let syncing = null, nextCheck = 0, lastVisible = '', generation = 0;
+  let academyKeys, syncing = null, nextCheck = 0, lastVisible = '', generation = 0;
   let status = '', toast, toastTimeout;
   const readAcademy = () => {
     try {
@@ -67,7 +67,7 @@
     return { entries: {}, updated: 0 };
   };
   function writeAcademy(cache) {
-    try { _GM_setValue(ACADEMY_KEY, cache); return true; }
+    try { _GM_setValue(ACADEMY_KEY, cache); academyKeys=null; return true; }
     catch { return false; }
   }
   function notify(message) {
@@ -1710,12 +1710,158 @@
   }
   // SRS uses the same kanji renderer as the dictionary. No browser
   // extension popup, tap interception on words, or grading hooks required.
-  function installStudyTools() {
-    if (!IS_STUDY || window.top !== window || document.getElementById('mpkt-study-tools')) return;
-    const host = createElement('div');
-    host.id = 'mpkt-study-tools';
-    const root = host.attachShadow({mode:'open'});
-    injectStyles(root);
+  // BEGIN shared tracking (generated from tools/tracking.js)
+  // SPDX-License-Identifier: GPL-3.0-only
+  // Shared by Card Badge and PopupExtended. Each installed userscript works on its own.
+  // These helpers run inside the Study page, using only Migaku's own Japanese word list.
+  function trackingWords() {
+    const words = [], seen = new Map();
+    const japanese = /[\p{Unified_Ideograph}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+    const clean = s=>typeof s==='string' ? s.trim() : '';
+    const identity = w=>JSON.stringify([w.dictForm.toLowerCase(),w.secondary]);
+    function add(dictForm,secondary,partOfSpeech,flags={}) {
+      const word = {dictForm:clean(dictForm),secondary:clean(secondary),partOfSpeech:clean(partOfSpeech),...flags};
+      if (!japanese.test(word.dictForm) || word.dictForm.length>64 || word.secondary.length>128) return;
+      const key = identity(word);
+      if (seen.has(key)) {
+        const old=seen.get(key);
+        if (flags.target) old.target=true;
+        if (!old.partOfSpeech && word.partOfSpeech) old.partOfSpeech=word.partOfSpeech;
+        return old;
+      }
+      if (words.length>=96) return;
+      seen.set(key,word);
+      words.push(word);
+      return word;
+    }
+    async function parse(api,lines,individual=false,target=false) {
+      if (!lines.length) return true;
+      if (!api) return false;
+      try {
+        const groups = await api.EnhancedTokenProcessor_getEnhancedTokenMany({
+          lang:'ja',texts:lines,config:{cnCharPref:null}
+        });
+        for (const [i,tokens] of groups.entries()) {
+          for (const token of tokens) {
+            const wi=token.wordInfo, term=token.tokenData?.terms?.[0];
+            const form=wi?.dictForm || term?.term;
+            // Never use a compound's tracking flag or reading for one of its characters.
+            if (individual && form!==lines[i]) continue;
+            add(form,wi?.secondary ?? term?.reading,wi?.partOfSpeech ?? term?.pos,{individual,target});
+          }
+        }
+        return true;
+      } catch { return false; } // Rendered tokens remain usable in the picker.
+    }
+    async function individuals(api) {
+      const kanji = new Set();
+      for (const w of words) {
+        for (const ch of w.dictForm.match(/\p{Unified_Ideograph}/gu) || []) kanji.add(ch);
+      }
+      for (const w of words) kanji.delete(w.dictForm);
+      return parse(api,[...kanji].slice(0,32),true);
+    }
+    // Rendered data-mgk-tracking and the parser's wordInfo can both predate
+    // the last save. Always read the current database, including on reopen.
+    // Japanese entries are distinguished by dictionary form and reading.
+    function entry({dictForm,secondary,partOfSpeech}) { return {dictForm,secondary,partOfSpeech}; }
+    async function readFlags(api,list) {
+      const records=await api.WordListMgr_getMany({lang:'ja',words:list.map(entry)});
+      if (!Array.isArray(records)) throw new Error('Missing word list');
+      const byKey=new Map();
+      for (const record of records) {
+        if (!record || typeof record.dictForm!=='string' || typeof record.secondary!=='string' ||
+            (record.language && record.language!=='ja') || typeof record.tracked!=='boolean') continue;
+        byKey.set(identity(record),record.tracked);
+      }
+      for (const w of list) {
+        const key=identity(w);
+        if (!byKey.has(key)) throw new Error('Missing word');
+        w.tracked=byKey.get(key);
+      }
+    }
+    async function resolve(api, input, valid, paint=()=>{}) {
+      const changed = {error:'The card has changed. Open the picker again.'};
+      if (!valid()) return changed;
+      if (!input.word) {
+        try { await readFlags(api,words); }
+        catch { return {error:'Could not read tracking from Migaku. Reopen Track after Migaku has loaded.'}; }
+        if (!valid()) return changed;
+        if (input.summary) return {count:words.filter(w=>w.tracked).length};
+        paint();
+        return {words};
+      }
+      const match = words.find(w=>w.dictForm===input.word.dictForm && w.secondary===input.word.secondary &&
+        w.partOfSpeech===input.word.partOfSpeech && !!w.individual===!!input.word.individual);
+      if (!match) return changed;
+      // Re-check the precise token after confirmation. A dictionary action in
+      // the meantime may already have tracked it. Never toggle or double-save.
+      await readFlags(api,[match]);
+      if (!valid()) return changed;
+      if (match.tracked) { paint(); return {ok:true}; }
+      const saved = await api.WordListMgr_setTracked({...entry(match),language:'ja',tracked:true});
+      if (saved===false || saved?.isSuccess===false) throw new Error('Save failed');
+
+      // Follow Migaku's own dictionary action. Give offline devices a bounded
+      // wait, and report a local save separately from a completed sync.
+      let timer, syncPending=true;
+      try {
+        const result = await Promise.race([
+          api.Syncer_pushSync(),
+          new Promise(resolve=>{timer=setTimeout(()=>resolve(false),3000);})
+        ]);
+        syncPending = result===false || result?.isSuccess===false;
+      } catch { /* A local read still tells us if Migaku saved the change. */ }
+      finally { clearTimeout(timer); }
+      await readFlags(api,[match]);
+      if (!match.tracked) return {error:'Migaku still lists this word as untracked. Reopen Track after syncing.'};
+      paint();
+      return {ok:true,syncPending};
+    }
+    return {words,add,parse,individuals,resolve};
+  }
+
+  function wordRequest(action,data,signal) {
+    return new Promise(resolve=>{
+      const channel=document.createElement('script');
+      channel.dataset.selection=JSON.stringify(data);
+      let timer;
+      function finish(result) {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort',cancel);
+        resolve(result);
+      }
+      function cancel() {
+        channel.dataset.cancel='yes';
+        finish({error:'Request cancelled.'});
+      }
+      if (signal?.aborted) return cancel();
+      signal?.addEventListener('abort',cancel,{once:true});
+      timer=setTimeout(()=>{
+        channel.dataset.cancel='yes';
+        finish({error:'Migaku did not respond. Check the word in Migaku before retrying.'});
+      },10000);
+      channel.addEventListener('mpkt-words',event=>{
+        try { finish(JSON.parse(event.detail)); }
+        catch { finish({error:'Could not read the card.'}); }
+      },{once:true});
+      try {
+        channel.textContent='(()=>{'+studyModule.toString()+';'+trackingWords.toString()+
+          ';('+action.toString()+')(document.currentScript)})()';
+        document.head.append(channel);
+      } catch { finish({error:'Could not connect to Migaku.'}); }
+      finally { channel.remove(); }
+    });
+  }
+
+  // Use identical controls, selection and confirmation rules in both pickers.
+  function makeWordPicker(root) {
+    function createElement(tag,cls,text) {
+      const el=document.createElement(tag);
+      if (cls) el.className=cls;
+      if (text!==undefined) el.textContent=text;
+      return el;
+    }
     root.append(createElement('style','',`
       :host{all:initial;font:15px/1.5 system-ui,sans-serif;color:#f7f6ff;color-scheme:dark}
       *{box-sizing:border-box}
@@ -1723,10 +1869,6 @@
         border:1px solid #ffffff25;background:#35335e;border-radius:14px;padding:10px 14px;min-height:42px}
       button:disabled{opacity:.55}
       button:active{background:#565390}
-      #actions{position:fixed;z-index:1022;left:max(10px,env(safe-area-inset-left));top:calc(54px + var(--mobile-offset-top,env(safe-area-inset-top,0px)));
-        display:flex;gap:4px;padding:3px;border-radius:17px;background:#141334f2;color:#fff;box-shadow:0 2px 6px #0002}
-      #actions button{min-height:36px;font-size:13px;padding:6px 11px;border-radius:14px}
-      #actions button+button{background:#1b444a;color:#a6f5e1}
       dialog{color:#f8f7ff;background:#1f2046;border:1px solid #ffffff30;border-radius:22px;
         margin:auto;width:min(460px,95vw);max-height:86dvh;overflow:auto;overscroll-behavior:contain;
         padding:0 16px 18px;font:15px/1.5 system-ui,sans-serif;box-shadow:0 16px 60px #0006}
@@ -1749,19 +1891,17 @@
       #confirm{width:100%;font-size:16px}
       @media(min-width:760px){
         dialog{width:min(650px,86vw);padding:0 22px 22px}
-        #actions{top:68px;left:18px}
-        #actions button{padding:9px 14px;font-size:14px}
       }
       #body{height:auto;max-height:none;overflow:visible;padding:2px 0}
       #status{color:#cbcbe3;font-size:14px;white-space:pre-line}
       #body .MPKT__edit{font-size:14px}
       #actions[hidden],[hidden]{display:none!important}
-      @media(max-height:500px){#actions{top:6px;left:calc(52px + env(safe-area-inset-left))}}
+      #sentence{margin:14px 0 0;white-space:pre-line;overflow-wrap:anywhere;line-height:1.55;font-size:17px}
     `));
-    const actions = createElement('div'), dialog = createElement('dialog');
+    const dialog = createElement('dialog');
     const header = createElement('header'), title = createElement('strong');
-    const status = createElement('p'), choices = createElement('div'), body = createElement('div',INJECTED_PANEL_CLASS);
-    actions.id='actions'; choices.id='choices'; body.id='body'; status.id='status';
+    const status = createElement('p'), choices = createElement('div'), body = createElement('div');
+    choices.id='choices'; body.id='body'; status.id='status';
     status.setAttribute('role','status');
     title.id='title'; dialog.setAttribute('aria-labelledby','title');
     const button = (parent,text,fn) => {
@@ -1774,89 +1914,29 @@
     header.append(title);
     const done = button(header,'Done',()=>dialog.close());
     dialog.oncancel = event => { if (done.disabled) event.preventDefault(); };
-    dialog.append(header,status,choices,body);
-    const refresh = button(dialog,'Refresh Academy',async b=>{
-      b.disabled = true;
-      b.textContent = 'Refreshing Academy…';
-      const key = session;
-      await syncAcademy(true);
-      b.disabled = false;
-      b.textContent = 'Refresh Academy';
-      if (key===session && dialog.open) {
-        const chosen = choices.querySelector('[aria-pressed=true]');
-        if (chosen) await retrySelection?.();
-      }
-    });
-    refresh.style.marginTop='16px';
-    root.append(actions,dialog);
+    const sentence=createElement('div');
+    sentence.id='sentence'; sentence.hidden=true;
+    dialog.append(header,sentence,status,choices,body);
+    root.append(dialog);
     for (const kind of ['keydown','keyup','keypress','pointerdown','click','touchstart','touchend']) {
       root.addEventListener(kind,e=>e.stopPropagation());
     }
-    let current, retrySelection, session=0, selection=0;
-    function card() {
-      if (!/^\/study\/?$/.test(location.pathname) || !document.querySelector('.MIGAKU-SRS[data-mgk-lang-selected="ja"]')) return;
-      const study = document.querySelector('#study-content:not(.--lesson)');
-      if (!study) return;
-      const nodes = study.querySelectorAll('.StudyCard__fields,.CourseStudyCard__fields');
-      if (nodes.length === 1 && nodes[0].getClientRects().length) return nodes[0];
-    }
-    function sync() {
-      const node = card();
-      if (current !== node || (dialog.open && current && current.innerText !== currentText)) {
-        if (dialog.open) dialog.close();
-        current = node;
-      }
-      if (!node) { if (host.isConnected) host.remove(); return; }
-      if (!host.isConnected) document.body.append(host);
-    }
-    let currentText = '';
-    dialog.addEventListener('close',()=> {
-      session++; selection++; retrySelection=null;
-      done.disabled=false; actions.hidden=false;
+    dialog.addEventListener('close',()=>{
+      done.disabled=false;
       body.replaceChildren(); choices.replaceChildren(); status.textContent='';
+      sentence.hidden=true; sentence.textContent='';
     });
-    function request(data) {
-      return new Promise(resolve=>{
-        const channel = document.createElement('script');
-        channel.dataset.selection=JSON.stringify(data);
-        const timer = setTimeout(()=> {
-          channel.dataset.cancel='yes';
-          resolve({error:'Migaku did not respond. Check the word in Migaku before retrying.'});
-        },10000);
-        channel.addEventListener('mpkt-words',event=>{
-          clearTimeout(timer);
-          try { resolve(JSON.parse(event.detail)); } catch { resolve({error:'Could not read the card.'}); }
-        },{once:true});
-        try {
-          channel.textContent=studyScript(studyWords);
-          document.head.append(channel);
-        } finally { channel.remove(); }
-      });
-    }
-    async function open(track) {
-      if (!current || card()!==current || dialog.open) return;
-      const key = ++session;
-      const valid = () => session===key && dialog.open && current && card()===current && current.innerText===currentText;
-      currentText = current.innerText;
-      dialog.dataset.track=String(track);
-      title.textContent = track ? 'Track a word' : 'Kanji breakdown';
-      refresh.hidden=track;
-      actions.hidden=true;
-      status.textContent='Reading this card…';
-      dialog.showModal();
-      const result = await request({track});
-      if (!valid()) return;
-      if (result.error) {status.textContent=result.error;return;}
-      const options = result.words.filter(w=>track ? !w.displayOnly : extractUniqueKanji(w.dictForm).length);
+    function showTracking(options,valid,save,onCount=()=>{}) {
+      const update=()=>onCount(options.filter(w=>w.tracked).length);
+      update();
       if (!options.length) {
-        status.textContent = track ? 'No words with a dictionary entry on this side. Try the other side.' : 'No kanji on this side.';
+        status.textContent='No dictionary words found here.';
         return;
       }
-      const trackedCount = options.filter(w=>w.tracked).length;
-      status.textContent = track
-        ? (trackedCount === options.length ? 'Everything shown is already tracked.' :
-           (trackedCount ? trackedCount + ' already tracked. ' : '') + 'Choose a word or kanji to track.')
-        : 'Select a word to see its kanji.';
+      const trackedCount=options.filter(w=>w.tracked).length;
+      status.textContent=trackedCount===options.length ? 'Everything shown is already tracked.' :
+        (trackedCount ? trackedCount + ' already tracked. ' : '') + 'Choose a word or kanji to track.';
+      let selection=0;
       function showTracked(btn) {
         btn.dataset.tracked='true';
         btn.setAttribute('aria-pressed','false');
@@ -1871,35 +1951,227 @@
         for (const b of choices.querySelectorAll('button')) b.setAttribute('aria-pressed',String(b===btn));
         body.replaceChildren();
         const label = dictForm + (secondary && secondary!==dictForm ? ' · ' + secondary : '');
-        if (track) {
-          if (word.tracked) return;
-          status.textContent = 'Track ' + label + ' in Migaku?';
-          const confirm = button(body,'Track ' + label,async b=>{
-            if (!valid() || pending || token!==selection) return;
-            pending=done.disabled=b.disabled=true;
-            b.textContent='Saving ' + dictForm + '…';
-            status.textContent='Checking Migaku’s word list…';
-            const answer = await request({track:true,word,stamp:result.stamp});
-            pending=false;
-            if (session!==key) return;
-            done.disabled=false;
-            if (!valid() || token!==selection) return;
-            body.replaceChildren();
-            if (answer.ok) {
-              word.tracked = true;
-              showTracked(btn);
-              status.textContent=answer.syncPending
-                ? 'Tracked on this device · ' + label + '. Sync is still pending.'
-                : '✓ Tracked · ' + label;
-            } else {
-              btn.setAttribute('aria-pressed','false');
-              status.textContent=answer.error || 'Could not verify tracking. Reopen Track to check.';
-            }
-            if (dialog.scrollTop>0) dialog.scrollTop=0;
-          });
-          confirm.id='confirm';
-          return;
+        if (word.tracked) return;
+        status.textContent = 'Track ' + label + ' in Migaku?';
+        const confirm = button(body,'Track ' + label,async b=>{
+          if (!valid() || pending || token!==selection) return;
+          pending=done.disabled=b.disabled=true;
+          b.textContent='Saving ' + dictForm + '…';
+          status.textContent='Checking Migaku’s word list…';
+          const answer = await save(word);
+          pending=false;
+          if (!valid()) return;
+          done.disabled=false;
+          if (token!==selection) return;
+          body.replaceChildren();
+          if (answer.ok) {
+            word.tracked = true;
+            showTracked(btn);
+            update();
+            status.textContent=answer.syncPending
+              ? 'Tracked on this device · ' + label + '. Sync is still pending.'
+              : '✓ Tracked · ' + label;
+          } else {
+            btn.setAttribute('aria-pressed','false');
+            status.textContent=answer.error || 'Could not verify tracking. Reopen Track to check.';
+          }
+          if (dialog.scrollTop>0) dialog.scrollTop=0;
+        });
+        confirm.id='confirm';
+      }
+      let section;
+      for (const word of options) {
+        const group=word.individual ? 'Individual kanji' : word.target ? 'Target' : 'On this card';
+        if (section!==group) {
+          section=group;
+          choices.append(createElement('div','section',section));
         }
+        const b=button(choices,word.dictForm,btn=>select(word,btn));
+        if (word.secondary && word.secondary!==word.dictForm) b.append(createElement('small','',word.secondary));
+        if (word.tracked) showTracked(b);
+      }
+    }
+    return {dialog,title,sentence,status,choices,body,button,done,showTracking};
+  }
+  // END shared tracking
+
+  function installStudyTools() {
+    if (!IS_STUDY || window.top !== window || document.getElementById('mpkt-study-tools')) return;
+    const host = createElement('div');
+    host.id = 'mpkt-study-tools';
+    const root = host.attachShadow({mode:'open'});
+    injectStyles(root);
+    const {dialog,title,status,choices,body,button,showTracking}=makeWordPicker(root);
+    body.className=INJECTED_PANEL_CLASS;
+    const actions=createElement('div');
+    actions.id='actions';
+    root.append(actions,createElement('style','',`
+      #actions{position:fixed;z-index:1022;left:max(10px,env(safe-area-inset-left));top:calc(54px + var(--mobile-offset-top,env(safe-area-inset-top,0px)));
+        display:flex;gap:4px;padding:3px;border-radius:17px;background:#141334f2;color:#fff;box-shadow:0 2px 6px #0002}
+      #actions button{min-height:36px;font-size:13px;padding:6px 11px;border-radius:14px}
+      #actions button+button{background:#1b444a;color:#a6f5e1}
+      #actions{white-space:nowrap;max-width:calc(100vw - 20px)}
+      #actions button{font-variant-numeric:tabular-nums}
+      #actions .in-academy{color:#8ee9d3}
+      #actions button[data-active=true]{background:#8ee9d3;color:#121136}
+      #actions button[data-active=false]{background:#1b444a;color:#a6f5e1}
+      @media(min-width:760px){
+        #actions{top:68px;left:18px}
+        #actions button{padding:9px 14px;font-size:14px}
+      }
+      @media(max-width:355px){#actions button{font-size:12px;padding:5px 7px}}
+      @media(max-height:500px){#actions{top:6px;left:calc(52px + env(safe-area-inset-left))}}
+    `));
+    const refresh = button(dialog,'Refresh Academy',async b=>{
+      b.disabled = true;
+      b.textContent = 'Refreshing Academy…';
+      const key = session;
+      await syncAcademy(true);
+      b.disabled = false;
+      b.textContent = 'Refresh Academy';
+      if (key===session && dialog.open) {
+        const chosen = choices.querySelector('[aria-pressed=true]');
+        if (chosen) await retrySelection?.();
+      }
+    });
+    refresh.style.marginTop='16px';
+    let current, retrySelection, session=0, selection=0;
+    function card() {
+      if (!/^\/study\/?$/.test(location.pathname) || !document.querySelector('.MIGAKU-SRS[data-mgk-lang-selected="ja"]')) return;
+      const study = document.querySelector('#study-content:not(.--lesson)');
+      if (!study) return;
+      const nodes = study.querySelectorAll('.StudyCard__fields,.CourseStudyCard__fields');
+      if (nodes.length === 1 && nodes[0].getClientRects().length) return nodes[0];
+    }
+    const kanjiButton=button(actions,'',()=>open(false));
+    const trackButton=button(actions,'',()=>open(true));
+    const total=createElement('span','count'), academy=createElement('span','in-academy');
+    const tracked=createElement('span','count');
+    kanjiButton.append(createElement('span','','漢 Kanji'),' ',total,' ',academy);
+    trackButton.append(createElement('span','','Track'),' ',tracked);
+
+    let chars=[], index, countRequest, countTimer, cardObserver;
+    function setTracked(n) {
+      tracked.textContent=n;
+      trackButton.dataset.active=String(n>0);
+      trackButton.title=Number.isInteger(n) ? n+' tracked words and individual kanji on this side' :
+        (n==='…' ? 'Checking tracked words' : 'Tracking unavailable. Open Track to retry.');
+      trackButton.setAttribute('aria-label','Track · '+trackButton.title);
+    }
+    function updateAcademy() {
+      if (!academyKeys) {
+        const cache=readAcademy();
+        academyKeys=new Set([...Object.keys(cache.entries), ...Object.keys(cache.refs || {}),
+          ...Object.keys(cache.noteIds || {})]);
+      }
+      index=academyKeys;
+      const n=chars.filter(ch=>index.has(ch)).length;
+      total.textContent=chars.length;
+      academy.textContent='('+n+')';
+      kanjiButton.title=chars.length+' distinct kanji on this side · '+n+' in your Kanji Academy index';
+      kanjiButton.setAttribute('aria-label','Kanji · '+kanjiButton.title);
+    }
+    function cancelCount() {
+      clearTimeout(countTimer);
+      countRequest?.abort();
+      countRequest=null;
+    }
+    function recount(reset=true) {
+      cancelCount();
+      if (!current || document.hidden) return;
+      if (reset) {
+        // Count visible characters once, even when the headword repeats in the sentence.
+        const walker=document.createTreeWalker(current,NodeFilter.SHOW_TEXT);
+        let text='';
+        while (walker.nextNode()) {
+          const el=walker.currentNode.parentElement;
+          if (!el.closest('rt,rp,button,script,style,[hidden],[aria-hidden=true]') &&
+              el.getClientRects().length && getComputedStyle(el).visibility==='visible') {
+            text+=walker.currentNode.nodeValue;
+          }
+        }
+        chars=extractUniqueKanji(text.replace(/\[[^\]]*\]/g,''));
+        updateAcademy();
+        setTracked('…');
+      }
+      if (dialog.open) return;
+      const node=current, controller=countRequest=new AbortController();
+      const active=()=>!controller.signal.aborted && !document.hidden && !dialog.open && card()===node;
+      async function check(attempt) {
+        if (!active()) return;
+        const result=await wordRequest(studyWords,{track:true,summary:true},controller.signal);
+        if (!active()) return;
+        if (Number.isInteger(result.count)) setTracked(result.count);
+        else if (attempt<2) countTimer=setTimeout(()=>check(attempt+1),650*(attempt+1));
+        else setTracked('?');
+      }
+      // Wait out card transitions. No polling of Migaku's word database.
+      countTimer=setTimeout(()=>check(0),100);
+    }
+    function sync() {
+      const node=card();
+      if (current!==node) {
+        if (dialog.open) dialog.close();
+        current=node;
+        recount();
+      } else if (dialog.open && current && current.innerText!==currentText) {
+        dialog.close();
+      }
+      const container=document.getElementById('study-content');
+      if (container!==observed) {
+        cardObserver.disconnect();
+        observed=container;
+        if (container) cardObserver.observe(container,{subtree:true,childList:true,characterData:true,
+          attributes:true,attributeFilter:['class','hidden','aria-hidden','data-mgk-tracking',
+            'data-mgk-term','data-mgk-secondary','data-mgk-term-reading','data-mgk-part-of-speech']});
+      }
+      if (!node) { if (host.isConnected) host.remove(); return; }
+      if (index!==academyKeys) updateAcademy();
+      if (!host.isConnected) document.body.append(host);
+    }
+    let observed, currentText='';
+    cardObserver=new MutationObserver(records=>{
+      const before=current;
+      sync();
+      if (!current || current!==before || dialog.open) return;
+      const changes=records.filter(r=>current.contains(r.target) &&
+        (r.attributeName!=='class' || r.target===current));
+      if (changes.length) recount(changes.some(r=>r.attributeName!=='data-mgk-tracking'));
+    });
+    dialog.addEventListener('close',()=> {
+      session++; selection++; retrySelection=null;
+      actions.hidden=false;
+      // Preserve the verified total while a same-side refresh is in flight.
+      recount(!current || current.innerText!==currentText || dialog.dataset.track!=='true');
+    });
+    async function open(track) {
+      if (!current || card()!==current || dialog.open) return;
+      cancelCount();
+      const key = ++session;
+      const valid = () => session===key && dialog.open && current && card()===current && current.innerText===currentText;
+      currentText = current.innerText;
+      dialog.dataset.track=String(track);
+      title.textContent = track ? 'Track a word' : 'Kanji breakdown';
+      refresh.hidden=track;
+      actions.hidden=true;
+      status.textContent='Reading this card…';
+      dialog.showModal();
+      const result = await wordRequest(studyWords,{track});
+      if (!valid()) return;
+      if (result.error) {status.textContent=result.error;return;}
+      if (track) {
+        return showTracking(result.words,valid,word=>
+          wordRequest(studyWords,{track:true,word,stamp:result.stamp}),setTracked);
+      }
+      const options=result.words.filter(w=>extractUniqueKanji(w.dictForm).length);
+      if (!options.length) { status.textContent='No kanji on this side.'; return; }
+      async function select(word,btn) {
+        if (!valid()) return;
+        const token=++selection;
+        const {dictForm,secondary}=word;
+        for (const b of choices.querySelectorAll('button')) b.setAttribute('aria-pressed',String(b===btn));
+        body.replaceChildren();
+        const label=dictForm+(secondary && secondary!==dictForm ? ' · '+secondary : '');
         retrySelection=()=>select(word,btn);
         status.textContent = label;
         renderLoading(body,dictForm);
@@ -1911,23 +2183,18 @@
         const notes = await lookup;
         if (valid() && token===selection) applyNotes(body,notes);
       }
-      let section;
       for (const word of options) {
-        if (track && section!==!!word.individual) {
-          section=!!word.individual;
-          choices.append(createElement('div','section',section ? 'Individual kanji' : 'On this card'));
-        }
-        const b = button(choices,word.dictForm,btn=>select(word,btn));
+        const b=button(choices,word.dictForm,btn=>select(word,btn));
         if (word.secondary && word.secondary!==word.dictForm) b.append(createElement('small','',word.secondary));
-        if (track && word.tracked) showTracked(b);
       }
-      if (!track) select(options[0],choices.firstChild);
+      select(options[0],choices.firstChild);
     }
-    button(actions,'漢 Kanji',()=>open(false));
-    button(actions,'Track',()=>open(true));
     sync();
     setInterval(()=>{if(!document.hidden) sync();},400);
-    document.addEventListener('visibilitychange',sync);
+    document.addEventListener('visibilitychange',()=>{
+      if (document.hidden) cancelCount();
+      else { sync(); recount(); }
+    });
   }
 
   // Runs on Study only. Use Migaku's own tokens and tracking API. A save is
@@ -1947,21 +2214,10 @@
         store?.isSessionActive!==false && start===stamp() && node.innerText===visibleText;
       if (!valid() || (input.word && (!store?.currentCard?.id || start!==input.stamp)))
         return reply({error:'The card has changed. Open the picker again.'});
-      const words = [], seen = new Map(), elements = new Map();
-      const japanese = /[\p{Unified_Ideograph}\p{Script=Hiragana}\p{Script=Katakana}]/u;
-      const clean = s=>typeof s==='string' ? s.trim() : '';
-      const first = s=>clean(s).split(',')[0].trim();
-      const identity = w=>JSON.stringify([w.dictForm.toLowerCase(),w.secondary]);
-      function add(dictForm,secondary,partOfSpeech,flags={}) {
-        const word = {dictForm:clean(dictForm),secondary:clean(secondary),partOfSpeech:clean(partOfSpeech),...flags};
-        if (!japanese.test(word.dictForm) || word.dictForm.length>64 || word.secondary.length>128) return;
-        const key = identity(word);
-        if (seen.has(key)) return seen.get(key);
-        if (words.length>=96) return;
-        seen.set(key,word);
-        words.push(word);
-        return word;
-      }
+      const {words,add,parse,individuals,resolve}=trackingWords();
+      const elements=new Map();
+      const japanese=/[\p{Unified_Ideograph}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+      const first=s=>typeof s==='string' ? s.split(',')[0].trim() : '';
       const show = el=>el.getClientRects().length && getComputedStyle(el).visibility==='visible' &&
         !el.closest('rt,rp,button,script,style,[hidden],[aria-hidden=true]');
       for (const el of node.querySelectorAll('[data-mgk-term]')) {
@@ -1988,24 +2244,8 @@
           if (url) api = (await import(url)).default;
         } catch { /* The kanji reader also supports plain text. */ }
       }
-      async function parse(lines,individual=false) {
-        if (!api || !lines.length) return;
-        try {
-          const groups = await api.EnhancedTokenProcessor_getEnhancedTokenMany({
-            lang:'ja',texts:lines,config:{cnCharPref:null}
-          });
-          for (const [i,tokens] of groups.entries()) {
-            for (const token of tokens) {
-              const wi=token.wordInfo, term=token.tokenData?.terms?.[0];
-              const form=wi?.dictForm || term?.term;
-              // Never use a compound's tracking flag or reading for one of its characters.
-              if (individual && form!==lines[i]) continue;
-              add(form,wi?.secondary ?? term?.reading,wi?.partOfSpeech ?? term?.pos,{individual});
-            }
-          }
-        } catch { /* Rendered tokens remain usable when the parser is unavailable. */ }
-      }
-      await parse(texts);
+      if (!valid()) return reply({error:'The card has changed. Open the picker again.'});
+      const parsed=await parse(api,texts);
       if (!input.track) {
         // A raw phrase is safe to break down but never a tracking candidate.
         for (const line of texts) {
@@ -2016,33 +2256,10 @@
         return reply({words,stamp:start});
       }
       if (!api) return reply({error:'Migaku’s word list is unavailable. Reload Study and try again.'});
-      const kanji = new Set();
-      for (const w of words) {
-        for (const ch of w.dictForm.match(/\p{Unified_Ideograph}/gu) || []) kanji.add(ch);
-      }
-      for (const w of words) kanji.delete(w.dictForm);
-      await parse([...kanji].slice(0,32),true);
-      if (!words.length) return reply({words,stamp:start});
-
-      // Rendered data-mgk-tracking and the parser's wordInfo can both predate
-      // the last save. Always read the current database, including on reopen.
-      // Japanese entries are distinguished by dictionary form and reading.
-      function entry({dictForm,secondary,partOfSpeech}) { return {dictForm,secondary,partOfSpeech}; }
-      async function readFlags(list) {
-        const records=await api.WordListMgr_getMany({lang:'ja',words:list.map(entry)});
-        if (!Array.isArray(records)) throw new Error('Missing word list');
-        const byKey=new Map();
-        for (const record of records) {
-          if (!record || typeof record.dictForm!=='string' || typeof record.secondary!=='string' ||
-              (record.language && record.language!=='ja') || typeof record.tracked!=='boolean') continue;
-          byKey.set(identity(record),record.tracked);
-        }
-        for (const w of list) {
-          const key=identity(w);
-          if (!byKey.has(key)) throw new Error('Missing word');
-          w.tracked=byKey.get(key);
-        }
-      }
+      if (!valid()) return reply({error:'The card has changed. Open the picker again.'});
+      const expanded=await individuals(api);
+      if (input.summary && (!parsed || !expanded)) return reply({error:'Word lookup incomplete.'});
+      if (!words.length) return reply(input.summary ? {count:0} : {words,stamp:start});
       function paint() {
         if (!valid()) return;
         for (const [el,word] of elements) {
@@ -2053,41 +2270,7 @@
           else if (d.mgkTracking==='true') d.mgkTracking='false';
         }
       }
-      const changed = {error:'The card has changed. Open the picker again.'};
-      if (!valid()) return reply(changed);
-      if (!input.word) {
-        try { await readFlags(words); }
-        catch { return reply({error:'Could not read tracking from Migaku. Reopen Track after Study has loaded.'}); }
-        if (!valid()) return reply(changed);
-        paint();
-        return reply({words,stamp:start});
-      }
-      const match = words.find(w=>w.dictForm===input.word.dictForm && w.secondary===input.word.secondary &&
-        w.partOfSpeech===input.word.partOfSpeech && !!w.individual===!!input.word.individual);
-      if (!match) return reply(changed);
-      // Re-check the precise token after confirmation. A dictionary action in
-      // the meantime may already have tracked it. Never toggle or double-save.
-      await readFlags([match]);
-      if (!valid()) return reply(changed);
-      if (match.tracked) { paint(); return reply({ok:true}); }
-      const saved = await api.WordListMgr_setTracked({...entry(match),language:'ja',tracked:true});
-      if (saved===false || saved?.isSuccess===false) throw new Error('Save failed');
-
-      // Follow Migaku's own dictionary action. Give offline devices a bounded
-      // wait, and report a local save separately from a completed sync.
-      let timer, syncPending=true;
-      try {
-        const result = await Promise.race([
-          api.Syncer_pushSync(),
-          new Promise(resolve=>{timer=setTimeout(()=>resolve(false),3000);})
-        ]);
-        syncPending = result===false || result?.isSuccess===false;
-      } catch { /* A local read still tells us if Migaku saved the change. */ }
-      finally { clearTimeout(timer); }
-      await readFlags([match]);
-      if (!match.tracked) return reply({error:'Migaku still lists this word as untracked. Reopen Track after syncing.'});
-      paint();
-      reply({ok:true,syncPending});
+      reply({...await resolve(api,input,valid,paint),stamp:start});
     } catch { reply({error:'Migaku could not confirm tracking. Reopen Track to check before trying again.'}); }
   }
 

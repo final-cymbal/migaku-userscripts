@@ -4,8 +4,8 @@ Tampermonkey scripts for Migaku Study, dictionary shortcuts and an optional Chro
 
 | Install | What it adds |
 | --- | --- |
-| [Migaku Card Badge](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Card-Badge.user.js) | Answer-side review counts and a sortable leech finder in Collection |
-| [MigakuPopupExtended](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js) | Academy notes and links per kanji, dictionary shortcuts and SRS word tracking on desktop and iPhone |
+| [Migaku Card Badge](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Card-Badge.user.js) | Answer-side review counts, a sortable leech finder and a word picker in Collection |
+| [MigakuPopupExtended](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js) | Academy notes and links, dictionary shortcuts, kanji counts and word tracking during reviews |
 | [Migaku Mobile](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Mobile.user.js) | A fixed dark palette on touch devices, independent of the iOS appearance setting |
 | [Custom Stats for desktop](https://greasyfork.org/scripts/532595) | Original charts and statistics by sguadalupe |
 | [iPhone ZIP with all four scripts](https://github.com/final-cymbal/migaku-userscripts/raw/refs/heads/main/Migaku-iPhone-Update.zip) | Portable builds with local dependencies and dedicated update links |
@@ -15,7 +15,7 @@ Tampermonkey scripts for Migaku Study, dictionary shortcuts and an optional Chro
 
 | [Migaku Card Badge](#card-badge) | [MigakuPopupExtended](#japanese-study-shortcuts-on-desktop-and-iphone) |
 | --- | --- |
-| [![A revealed card with pass and fail history above the Collection leech finder sorted by failures](screenshots/Migaku-Card-Badge.png)](screenshots/Migaku-Card-Badge.png) | [![Kanji breakdown for 閉店 with editable notes and a Track picker showing words already tracked](screenshots/MigakuPopupExtended.png)](screenshots/MigakuPopupExtended.png) |
+| [![Review history and the Collection leech finder with a Track button beside each card](screenshots/Migaku-Card-Badge.png)](screenshots/Migaku-Card-Badge.png) | [![Kanji and Track counts, a breakdown of 閉店 with editable notes and a word picker with green checkmarks](screenshots/MigakuPopupExtended.png)](screenshots/MigakuPopupExtended.png) |
 
 Select either screenshot to enlarge it. These demos use sample cards, notes and mnemonics.
 
@@ -40,9 +40,14 @@ Leave update checks enabled. Desktop Badge, Mobile and PopupExtended use this re
 
 ### Japanese Study shortcuts on desktop and iPhone
 
-Update **MigakuPopupExtended** to 0.6.0 or later and reload Study. Both shortcuts work directly on review cards, including when the dictionary popup or the separate Mobile appearance script is off.
+Update **MigakuPopupExtended** to 0.7.0 or later and reload Study. Both shortcuts work directly on review cards, including when the dictionary popup or the separate Mobile appearance script is off.
 
-**漢 Kanji** lists words from the visible side of the current card. Select a word for a separate breakdown of every distinct kanji, including any personal Academy note or mnemonic. **Refresh Academy** reloads your enrolled cards. If the word you want is missing, reveal the answer. Unparsed kanji can still be broken down.
+The numbers follow the visible side of the card and refresh when you reveal the answer or move to the next card.
+
+- **漢 Kanji 4 (2)** means four distinct kanji, two of which appear in your local Kanji Academy index. Repeated characters count once.
+- **Track 2** means two entries in the picker are already tracked. This includes individual kanji and distinguishes words with different readings. An ellipsis means the check is running. If you see a question mark, open **Track** to retry.
+
+Open **漢 Kanji** and select a word for a separate breakdown of every distinct kanji, including any personal Academy note or mnemonic. **Refresh Academy** reloads your enrolled cards. If the word you want is missing, reveal the answer. Unparsed kanji can still be broken down.
 
 **Track** checks Migaku's word list each time you open it. Green checkmarks show which words and readings are already tracked. **Individual kanji** lists characters Migaku also recognizes on their own. Tracking a compound leaves the individual kanji alone.
 
@@ -76,7 +81,13 @@ Open [Collection](https://study.migaku.com/collection/) or an individual deck, t
 - **Hard** matches the badge's red dot. It uses up to ten recent attempts and requires at least five.
 - **Leeches** starts at eight lifetime failures. Edit **Min fails** to change the threshold. This filter is local to the panel and never tags or suspends cards.
 
-The panel normally shows the selected language and hides suspended cards. **Last 10** shows passes out of the available recent attempts. The other rates and counts cover all saved graded attempts, including retries. A daily first-try statistic can differ. Select a custom or unlocked course card title to open Migaku’s own viewer in the existing tab. If the search results lack lesson information, the script checks the exact course item and can open the course list in the same tab. Use the card’s Back control to return to the same search, filters, sort order, page and scroll position. This state lasts while the page is running. Use Migaku’s dictionary on the word you choose for manual tracking, or its own delete control and confirmation. No failure threshold changes a word or deletes a card. After a confirmed deletion Migaku may show a neighbouring card before you press Back. If Migaku's search module is unavailable, the panel uses local words or card IDs. Use **Refresh** after syncing.
+**Track a word from a difficult card** with Migaku Card Badge 1.5.0 on desktop or 1.5.0.1 on iPhone. In **Leeches**, **Hard** or **All reviewed**, select **Track** beside a Japanese custom or unlocked course card. This opens the same picker as in Study and works even without PopupExtended installed.
+
+Migaku’s target appears first when identified. Choose any recognized word from the sentence or an individual kanji, check the reading and press **Track** with its name to confirm. Green checkmarks show existing tracking. **Done** returns you to the same results and scroll position. Opening the picker leaves tracking unchanged.
+
+The panel normally shows the selected language and hides suspended cards. **Last 10** shows passes out of the available recent attempts. The other rates and counts cover all saved graded attempts, including retries. A daily first-try statistic can differ.
+
+Select a custom or unlocked course card title to open Migaku’s own viewer in the existing tab. If the search results lack lesson information, the script checks the exact course item and can open the course list in the same tab. Use the card’s Back control to return to the same search, filters, sort order, page and scroll position. This state lasts while the page is running. To delete a card, use Migaku’s own delete control and confirmation in the viewer. No failure threshold changes a word or deletes a card. After a confirmed deletion Migaku may show a neighbouring card before you press Back. If Migaku's search module is unavailable, the panel uses local words or card IDs. Use **Refresh** after syncing.
 
 ## Kanji popup
 
@@ -102,7 +113,7 @@ The preview requires the script to run at document start. If the normal warning 
 
 ## Maintenance
 
-Bump the relevant userscript version before publishing. From the repository root, run `python3 tools/player.py` to regenerate the standalone snippet from PopupExtended and `python3 tools/build.py` to regenerate the iPhone scripts, metadata and ZIP. The build checks that each desktop script ends with the full GPL text from [LICENSE](LICENSE). Keep that comment intact when editing. The player snippet and iPhone scripts receive the same notice automatically. The build downloads inputs pinned by SHA-256 in [tools/inputs.json](tools/inputs.json). The cache is ignored by Git. Review source changes and the pinned hashes before updating dependencies. Verify each script with `node --check` and check the archive with `python3 -m zipfile -t Migaku-iPhone-Update.zip`. Commit the generated files together with their sources.
+Edit the shared word picker in [tools/tracking.js](tools/tracking.js). Bump the version of each affected desktop script before publishing. From the repository root, run `python3 tools/build.py` to embed the picker in both standalone scripts and regenerate the iPhone scripts, metadata and ZIP. Then run `python3 tools/player.py` to regenerate the player snippet from PopupExtended. The build checks that each desktop script ends with the full GPL text from [LICENSE](LICENSE). Keep that comment intact when editing. The player snippet and iPhone scripts receive the same notice automatically. The build downloads inputs pinned by SHA-256 in [tools/inputs.json](tools/inputs.json). The cache is ignored by Git. Review source changes and the pinned hashes before updating dependencies. Verify each script with `node --check` and check the archive with `python3 -m zipfile -t Migaku-iPhone-Update.zip`. Commit the generated files together with their sources.
 
 Migaku's interface and internal data structures can change. Test both a new card and a repeated card, a mixed-source word, the normal dictionary tabs and a second-tab lookup after updates. The Academy and word preview features depend on the web app's loaded course and search modules. If a browser blocks these integrations, the normal KanjiAPI fallback can still work.
 

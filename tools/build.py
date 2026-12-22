@@ -9,6 +9,19 @@ cache = Path(os.environ.get('MIGAKU_BUILD_CACHE',root / '.build'))
 cache.mkdir(exist_ok=True, parents=True)
 output = root / 'ios'
 output.mkdir(exist_ok=True)
+# Ship both pickers without a cross-script dependency or an extra @require.
+shared = textwrap.indent((tools / 'tracking.js').read_text(encoding='utf-8'), '  ')
+for name in ['Migaku-Card-Badge.user.js', 'MigakuPopupExtended.user.js']:
+    path = root / name
+    original = path.read_text(encoding='utf-8')
+    begin = '  // BEGIN shared tracking (generated from tools/tracking.js)\n'
+    end = '  // END shared tracking\n'
+    if original.count(begin) != 1 or original.count(end) != 1:
+        raise ValueError(f'Missing tracking markers in {name}')
+    updated = original.split(begin)[0] + begin + shared + end + original.split(end)[1]
+    if updated != original:
+        path.write_text(updated, encoding='utf-8')
+
 for filename, spec in json.loads((tools / 'inputs.json').read_text()).items():
     location = cache / filename
     if not location.exists():
