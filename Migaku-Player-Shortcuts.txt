@@ -25,7 +25,7 @@
   const nativeTabListeners = new WeakSet();
   const styledRoots = new WeakSet();
   const observedRoots = new Map();
-  let scanTimer;
+  let scanTimer, checkStudyRoot, lastDiscovery=-Infinity;
   function academyLink(ch,id) {
     const target = new URL('https://study.migaku.com/collection/');
     if (Number.isSafeInteger(id) && id) target.searchParams.set('cardIds',String(id));
@@ -120,6 +120,7 @@
   }
   function discoverAll() {
     if (document.hidden) return;
+    lastDiscovery=performance.now();
     pruneRoots();
     discoverRoots(document, true);
     scheduleScan();
@@ -149,6 +150,7 @@
           if (!changed && (node.matches(".PopupDictContainer") || node.querySelector(".PopupDictContainer"))) changed = true;
         }
       }
+      if (root===document) checkStudyRoot?.();
       if (removed && observedRoots.size > 1) pruneRoots();
       if (changed) scheduleScan();
     });
@@ -713,12 +715,16 @@
     }
     observeRoot(document);
     window.addEventListener("keydown", (event) => {
-      if (event.key === "Shift" && !event.repeat) {
-        discoverAll();
-      }
+      if (event.key === "Shift" && !event.repeat && performance.now()-lastDiscovery>2000) discoverAll();
     });
     document.addEventListener("visibilitychange", discoverAll);
-    window.setInterval(discoverAll, 15000);
+    // A shadow root can appear on an existing host without a DOM mutation.
+    // Discover that host on use and keep a slower fallback for keyboard-only use.
+    document.addEventListener('pointerover', e=>{
+      const root=e.target?.shadowRoot;
+      if (root && !observedRoots.has(root)) discoverRoots(e.target);
+    },true);
+    window.setInterval(discoverAll, 60000);
     discoverAll();
   }
   start();

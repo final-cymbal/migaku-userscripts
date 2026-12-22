@@ -266,6 +266,9 @@ function makeWordPicker(root) {
       });
       confirm.id='confirm';
     }
+    // Suggest only an unambiguous target. Selection never writes to Migaku.
+    const targets=options.filter(w=>w.target && !w.individual);
+    const suggested=targets.length===1 && !targets[0].tracked ? targets[0] : null;
     let section;
     for (const word of options) {
       const group=word.individual ? 'Individual kanji' : word.target ? 'Target' : 'On this card';
@@ -276,6 +279,7 @@ function makeWordPicker(root) {
       const b=button(choices,word.dictForm,btn=>select(word,btn));
       if (word.secondary && word.secondary!==word.dictForm) b.append(createElement('small','',word.secondary));
       if (word.tracked) showTracked(b);
+      else if (word===suggested) select(word,b);
     }
   }
   return {dialog,title,sentence,status,choices,body,button,done,showTracking};

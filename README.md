@@ -40,7 +40,7 @@ Leave update checks enabled. Desktop Badge, Mobile and PopupExtended use this re
 
 ### Japanese Study shortcuts on desktop and iPhone
 
-Update **MigakuPopupExtended** to 0.7.0 or later and reload Study. Both shortcuts work directly on review cards, including when the dictionary popup or the separate Mobile appearance script is off.
+Update **MigakuPopupExtended** to 0.7.1 or later and reload Study. Both shortcuts work directly on review cards, including when the dictionary popup or the separate Mobile appearance script is off.
 
 The numbers follow the visible side of the card and refresh when you reveal the answer or move to the next card.
 
@@ -49,9 +49,9 @@ The numbers follow the visible side of the card and refresh when you reveal the 
 
 Open **漢 Kanji** and select a word for a separate breakdown of every distinct kanji, including any personal Academy note or mnemonic. **Refresh Academy** reloads your enrolled cards. If the word you want is missing, reveal the answer. Unparsed kanji can still be broken down.
 
-**Track** checks Migaku's word list each time you open it. Green checkmarks show which words and readings are already tracked. **Individual kanji** lists characters Migaku also recognizes on their own. Tracking a compound leaves the individual kanji alone.
+**Kanji** and **Track** reuse the words parsed for the current side of the card. **Track** checks Migaku's word list each time you open it. Green checkmarks show which words and readings are already tracked. **Individual kanji** lists characters Migaku also recognizes on their own. Tracking a compound leaves the individual kanji alone.
 
-Choose the word or kanji you want, check the reading, and press **Track** with its name to save. **Done** just closes the picker. The script asks Migaku to sync and reads the tracking flag back before adding a checkmark. If sync is pending, the checkmark confirms the local save only. Reopen **Track** after syncing to recheck the list. Tracking leaves grades, known status and the card itself unchanged.
+If Migaku shows a single recognizable target in the word field and you haven’t tracked it yet, the picker selects it for you. You can still choose any other word or kanji. Check the reading and press **Track** with its name to save. **Done** just closes the picker. The script asks Migaku to sync and reads the tracking flag back before adding a checkmark. If sync is pending, the checkmark confirms the local save only. Reopen **Track** after syncing to recheck the list. Tracking leaves grades, known status and the card itself unchanged.
 
 ### Chrome local player
 
@@ -81,9 +81,9 @@ Open [Collection](https://study.migaku.com/collection/) or an individual deck, t
 - **Hard** matches the badge's red dot. It uses up to ten recent attempts and requires at least five.
 - **Leeches** starts at eight lifetime failures. Edit **Min fails** to change the threshold. This filter is local to the panel and never tags or suspends cards.
 
-**Track a word from a difficult card** with Migaku Card Badge 1.5.0 on desktop or 1.5.0.1 on iPhone. In **Leeches**, **Hard** or **All reviewed**, select **Track** beside a Japanese custom or unlocked course card. This opens the same picker as in Study and works even without PopupExtended installed.
+**Track a word from a difficult card** with Migaku Card Badge 1.5.1 on desktop or 1.5.1.1 on iPhone. In **Leeches**, **Hard** or **All reviewed**, select **Track** beside a Japanese custom or unlocked course card. This opens the same picker as in Study and works even without PopupExtended installed.
 
-Migaku’s target appears first when identified. Choose any recognized word from the sentence or an individual kanji, check the reading and press **Track** with its name to confirm. Green checkmarks show existing tracking. **Done** returns you to the same results and scroll position. Opening the picker leaves tracking unchanged.
+The picker preselects a single identified target if it is untracked. Keep that selection or choose another word or individual kanji, check the reading and press **Track** with its name to confirm. Green checkmarks show existing tracking. **Done** returns you to the same results and scroll position. Opening the picker leaves tracking unchanged.
 
 The panel normally shows the selected language and hides suspended cards. **Last 10** shows passes out of the available recent attempts. The other rates and counts cover all saved graded attempts, including retries. A daily first-try statistic can differ.
 

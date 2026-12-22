@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Card Badge
 // @namespace    local.migaku.card-badge
-// @version      1.5.0
+// @version      1.5.1
 // @description  Show review history on card backs and find leeches and track selected words in Collection.
 // @icon         https://study.migaku.com/favicon.ico
 // @license      GPL-3.0
@@ -650,6 +650,9 @@
         });
         confirm.id='confirm';
       }
+      // Suggest only an unambiguous target. Selection never writes to Migaku.
+      const targets=options.filter(w=>w.target && !w.individual);
+      const suggested=targets.length===1 && !targets[0].tracked ? targets[0] : null;
       let section;
       for (const word of options) {
         const group=word.individual ? 'Individual kanji' : word.target ? 'Target' : 'On this card';
@@ -660,6 +663,7 @@
         const b=button(choices,word.dictForm,btn=>select(word,btn));
         if (word.secondary && word.secondary!==word.dictForm) b.append(createElement('small','',word.secondary));
         if (word.tracked) showTracked(b);
+        else if (word===suggested) select(word,b);
       }
     }
     return {dialog,title,sentence,status,choices,body,button,done,showTracking};
@@ -1470,7 +1474,7 @@
   window.addEventListener('resize', () => { dismiss(); schedule(); });
   setInterval(() => {
     if (!document.hidden && (active || finder.parentNode || /^\/(study|collection)(\/|$)/.test(location.pathname))) schedule();
-  }, 450);
+  }, 1500);
   schedule();
 })();
 

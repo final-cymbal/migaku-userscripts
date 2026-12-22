@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.7.0
+// @version      0.7.1
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
@@ -49,7 +49,7 @@
   const nativeTabListeners = new WeakSet();
   const styledRoots = new WeakSet();
   const observedRoots = new Map();
-  let scanTimer;
+  let scanTimer, checkStudyRoot, lastDiscovery=-Infinity;
   // Kanji Academy is read on the Study origin only. The userscript's storage
   // lets the same dictionary tab use those results on other sites.
   const IS_STUDY = location.origin === 'https://study.migaku.com';
@@ -962,6 +962,7 @@
   }
   function discoverAll() {
     if (document.hidden) return;
+    lastDiscovery=performance.now();
     pruneRoots();
     discoverRoots(document, true);
     scheduleScan();
@@ -991,6 +992,7 @@
           if (!changed && (node.matches(".PopupDictContainer") || node.querySelector(".PopupDictContainer"))) changed = true;
         }
       }
+      if (root===document) checkStudyRoot?.();
       if (removed && observedRoots.size > 1) pruneRoots();
       if (changed) scheduleScan();
     });
@@ -1979,6 +1981,9 @@
         });
         confirm.id='confirm';
       }
+      // Suggest only an unambiguous target. Selection never writes to Migaku.
+      const targets=options.filter(w=>w.target && !w.individual);
+      const suggested=targets.length===1 && !targets[0].tracked ? targets[0] : null;
       let section;
       for (const word of options) {
         const group=word.individual ? 'Individual kanji' : word.target ? 'Target' : 'On this card';
@@ -1989,6 +1994,7 @@
         const b=button(choices,word.dictForm,btn=>select(word,btn));
         if (word.secondary && word.secondary!==word.dictForm) b.append(createElement('small','',word.secondary));
         if (word.tracked) showTracked(b);
+        else if (word===suggested) select(word,b);
       }
     }
     return {dialog,title,sentence,status,choices,body,button,done,showTracking};
@@ -2051,6 +2057,14 @@
     trackButton.append(createElement('span','','Track'),' ',tracked);
 
     let chars=[], index, countRequest, countTimer, cardObserver;
+    let parsedSide, dirty=false;
+    // Keep only this side's dictionary entries. Never reuse flags or save inputs.
+    async function readWords(input,signal) {
+      const node=current;
+      const result=await wordRequest(studyWords,{...input,parsedSide},signal);
+      if (result.parsedSide && current===node && !signal?.aborted) parsedSide=result.parsedSide;
+      return result;
+    }
     function setTracked(n) {
       tracked.textContent=n;
       trackButton.dataset.active=String(n>0);
@@ -2099,7 +2113,7 @@
       const active=()=>!controller.signal.aborted && !document.hidden && !dialog.open && card()===node;
       async function check(attempt) {
         if (!active()) return;
-        const result=await wordRequest(studyWords,{track:true,summary:true},controller.signal);
+        const result=await readWords({track:true,summary:true},controller.signal);
         if (!active()) return;
         if (Number.isInteger(result.count)) setTracked(result.count);
         else if (attempt<2) countTimer=setTimeout(()=>check(attempt+1),650*(attempt+1));
@@ -2113,6 +2127,7 @@
       if (current!==node) {
         if (dialog.open) dialog.close();
         current=node;
+        parsedSide=null;
         recount();
       } else if (dialog.open && current && current.innerText!==currentText) {
         dialog.close();
@@ -2133,22 +2148,27 @@
     cardObserver=new MutationObserver(records=>{
       const before=current;
       sync();
-      if (!current || current!==before || dialog.open) return;
+      if (!current || current!==before) return;
       const changes=records.filter(r=>current.contains(r.target) &&
         (r.attributeName!=='class' || r.target===current));
-      if (changes.length) recount(changes.some(r=>r.attributeName!=='data-mgk-tracking'));
+      if (!changes.length) return;
+      const content=changes.some(r=>r.attributeName!=='data-mgk-tracking');
+      if (dialog.open) { if (content) dirty=true; return; }
+      recount(content);
     });
     dialog.addEventListener('close',()=> {
       session++; selection++; retrySelection=null;
       actions.hidden=false;
-      // Preserve the verified total while a same-side refresh is in flight.
-      recount(!current || current.innerText!==currentText || dialog.dataset.track!=='true');
+      // A completed picker already supplied the live total, including any saves.
+      if (dirty || current?.innerText!==currentText || !/^\d+$/.test(tracked.textContent)) recount();
+      dirty=false;
     });
     async function open(track) {
       if (!current || card()!==current || dialog.open) return;
       cancelCount();
       const key = ++session;
       const valid = () => session===key && dialog.open && current && card()===current && current.innerText===currentText;
+      dirty=false;
       currentText = current.innerText;
       dialog.dataset.track=String(track);
       title.textContent = track ? 'Track a word' : 'Kanji breakdown';
@@ -2156,9 +2176,9 @@
       actions.hidden=true;
       status.textContent='Reading this card…';
       dialog.showModal();
-      const result = await wordRequest(studyWords,{track});
+      const result = await readWords({track});
       if (!valid()) return;
-      if (result.error) {status.textContent=result.error;return;}
+      if (result.error) {dirty=true;status.textContent=result.error;return;}
       if (track) {
         return showTracking(result.words,valid,word=>
           wordRequest(studyWords,{track:true,word,stamp:result.stamp}),setTracked);
@@ -2190,7 +2210,10 @@
       select(options[0],choices.firstChild);
     }
     sync();
-    setInterval(()=>{if(!document.hidden) sync();},400);
+    checkStudyRoot=()=>{
+      if (!document.hidden && document.getElementById('study-content')!==observed) sync();
+    };
+    setInterval(()=>{if(!document.hidden) sync();},1500);
     document.addEventListener('visibilitychange',()=>{
       if (document.hidden) cancelCount();
       else { sync(); recount(); }
@@ -2200,7 +2223,8 @@
   // Runs on Study only. Use Migaku's own tokens and tracking API. A save is
   // accepted only for a token that still belongs to this same visible card.
   async function studyWords(channel) {
-    const reply = data => channel.dispatchEvent(new CustomEvent('mpkt-words',{detail:JSON.stringify(data)}));
+    let parsedSide;
+    const reply = data => channel.dispatchEvent(new CustomEvent('mpkt-words',{detail:JSON.stringify({...data,parsedSide})}));
     try {
       const input = JSON.parse(channel.dataset.selection);
       const fields = document.querySelectorAll('#study-content .StudyCard__fields,#study-content .CourseStudyCard__fields');
@@ -2245,7 +2269,16 @@
         } catch { /* The kanji reader also supports plain text. */ }
       }
       if (!valid()) return reply({error:'The card has changed. Open the picker again.'});
-      const parsed=await parse(api,texts);
+      // Validate the card, side, visible text and rendered token identities on
+      // every read. A confirmation always goes through Migaku's parser again.
+      const key=JSON.stringify([start,visibleText,texts,words]);
+      const cached=!input.word && input.parsedSide?.key===key ? input.parsedSide : null;
+      const restore=list=>list.forEach(w=>add(w.dictForm,w.secondary,w.partOfSpeech,{individual:w.individual}));
+      if (cached) restore(cached.main);
+      const parsed=!!cached || await parse(api,texts);
+      const main=words.length;
+      const lexical=({dictForm,secondary,partOfSpeech,individual})=>({dictForm,secondary,partOfSpeech,individual});
+      if (parsed && !input.word) parsedSide=cached || {key,main:words.map(lexical)};
       if (!input.track) {
         // A raw phrase is safe to break down but never a tracking candidate.
         for (const line of texts) {
@@ -2257,7 +2290,22 @@
       }
       if (!api) return reply({error:'Migaku’s word list is unavailable. Reload Study and try again.'});
       if (!valid()) return reply({error:'The card has changed. Open the picker again.'});
-      const expanded=await individuals(api);
+      // Use the visible word field only. A sentence's first token may be unrelated.
+      const heads=new Set();
+      for (const [el,word] of elements) if (el.closest('.CardWord')) heads.add(word);
+      if (!heads.size) {
+        const head=node.querySelector('.CardWord__inner,.CardWord');
+        if (head && show(head)) {
+          const label=head.cloneNode(true);
+          label.querySelectorAll('rt,rp,button,[hidden],[aria-hidden=true]').forEach(n=>n.remove());
+          for (const word of words) if (word.dictForm===label.textContent.trim()) heads.add(word);
+        }
+      }
+      for (const word of heads) word.target=true;
+      if (heads.size) words.sort((a,b)=>Number(!!b.target)-Number(!!a.target));
+      if (cached?.kanji) restore(cached.kanji);
+      const expanded=!!cached?.kanji || await individuals(api);
+      if (parsedSide && expanded && !cached?.kanji) parsedSide.kanji=words.slice(main).map(lexical);
       if (input.summary && (!parsed || !expanded)) return reply({error:'Word lookup incomplete.'});
       if (!words.length) return reply(input.summary ? {count:0} : {words,stamp:start});
       function paint() {
@@ -2285,12 +2333,16 @@
     installStudyTools();
     observeRoot(document);
     window.addEventListener("keydown", (event) => {
-      if (event.key === "Shift" && !event.repeat) {
-        discoverAll();
-      }
+      if (event.key === "Shift" && !event.repeat && performance.now()-lastDiscovery>2000) discoverAll();
     });
     document.addEventListener("visibilitychange", discoverAll);
-    window.setInterval(discoverAll, 15000);
+    // A shadow root can appear on an existing host without a DOM mutation.
+    // Discover that host on use and keep a slower fallback for keyboard-only use.
+    document.addEventListener('pointerover', e=>{
+      const root=e.target?.shadowRoot;
+      if (root && !observedRoots.has(root)) discoverRoots(e.target);
+    },true);
+    window.setInterval(discoverAll, 60000);
     discoverAll();
   }
   if (maybeWordViewer()) return;
