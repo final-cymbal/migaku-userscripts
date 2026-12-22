@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Card Badge
 // @namespace    local.migaku.card-badge
-// @version      1.2.0
+// @version      1.3.0
 // @description  Show review history on card backs and find hard cards and leeches in Collection.
 // @icon         https://study.migaku.com/favicon.ico
 // @license      GPL-3.0
@@ -90,7 +90,7 @@
           AND (? = '' OR d.lang = ?)`;
       const result = db.exec(sql, [lang, lang])[0]?.values || [];
       return new Map(result.map(([id, deck, name, language, suspended, lesson, terms, ...fields]) =>
-        [id, { deck, name, language, suspended:!!suspended, course:!!lesson,
+        [id, { deck, name, language, suspended:!!suspended, course:!!lesson, lesson,
           terms:terms || '', fields:fields.filter(f => typeof f === 'string' && f.trim()) }]));
     }
 
@@ -346,21 +346,32 @@
       if (!url || !document.getElementById('app')?.__vue_app__) return;
       const {default: api} = await import(url);
       const lang = channel.dataset.lang;
+      const user = document.getElementById('app').__vue_app__.config?.globalProperties?.$pinia?._s?.get('user');
+      const one = channel.dataset.cardId;
       const limit = 500;
       for (let offset = 0; offset < 100000 && !channel.dataset.stop; offset += limit) {
-        const hits = await api.CardMgr_search({query:'', queryField:'', kind:'ALL', deckIds:[],
+        const hits = await api.CardMgr_search({query:'', queryField:'', kind:one ? 'CARD_IDS' : 'ALL',
+                                               ...(one ? {cardIds:[Number(one)]} : {}), deckIds:[],
                                                typeIds:[], offset, limit, lang});
         if (!Array.isArray(hits) || channel.dataset.stop) return;
         const rows = [];
         for (const hit of hits) {
           const c = hit?.card;
-          if (!c || hit.isLocked || c.isLocked) continue;
-          if (hit.type !== 'CustomCard' && !(hit.type === 'CourseCard' && (c.isSample || c.isLocked === false))) continue;
+          if (!c || !['CustomCard','CourseCard'].includes(hit.type)) continue;
+          const course = hit.type === 'CourseCard';
+          // Mirror Collection's sample/free-trial check. An unknown access state
+          // is not sufficient to open a non-sample course item.
+          const allowed = c.isSample || (!user?.isFreeTrial &&
+            (c.isLocked === false || c.isLocked === 0 || (user?.isFreeTrial === false && user.subscriptionTierInitialized !== false)));
+          if (hit.isLocked || c.isLocked || (course && !allowed)) {
+            rows.push([String(c.cardId),course,null]);
+            continue;
+          }
           const values = [c.targetWord, c.primary, c.secondary].filter(v => typeof v === 'string').map(v => v.slice(0,500));
-          if (values.length) rows.push([String(c.cardId), hit.type === 'CourseCard', values]);
+          rows.push([String(c.cardId), course, values, c.relatedLessonId, c.deckId]);
         }
         send(rows);
-        if (hits.length < limit) return;
+        if (one || hits.length < limit) return;
         await new Promise(resolve => setTimeout(resolve, 25));
       }
     } catch { /* Local word relations, deck and card ID remain available. */ }
@@ -406,8 +417,10 @@
       th[aria-sort] button{color:#fff;background:#46497b;padding-inline:8px}
       td{border-bottom:1px solid #2c2e50}
       td:first-child{max-width:clamp(195px,29vw,375px);white-space:normal;overflow-wrap:anywhere}
-      td:first-child b,td:first-child a{font-size:16px;font-weight:600;display:block}
-      a{color:inherit;text-decoration:none}a:hover{color:#b7afff;text-decoration:underline}
+      td .open-card{font-size:16px;font-weight:600;display:block}
+      .open-card{color:#c6c2ff;text-align:left;border:0;padding:3px 0;background:none;white-space:normal;overflow-wrap:anywhere;width:100%}
+      .open-card:hover:not(:disabled){color:white;background:none;text-decoration:underline}
+      #notice{color:#ffcb84}
       small{display:block;margin-top:3px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
       tbody tr:hover{background:#22244a}
       .yes,.easy{color:#60e1c0}.no,.hard{color:#ff879d}.medium{color:#ffbf65}.neutral{color:#b9bfd7}
@@ -418,7 +431,7 @@
         header{padding-top:10px}h2{font-size:18px}
         #launch{bottom:76px;right:12px}button,select,input{padding:6px 9px}
         .filters,.row{gap:7px}td,th{padding:8px}td:first-child,th:first-child{padding-left:12px}
-        td:first-child{min-width:142px;max-width:160px}td:first-child b,td:first-child a{font-size:14px}
+        td:first-child{min-width:142px;max-width:160px}td .open-card{font-size:14px}
         input[type=number]{width:59px}footer{padding-block:9px}
       }
     </style>
@@ -442,7 +455,7 @@
           <label>Max pass % <input id="max" type="number" min="0" max="100" value="100"></label>
           <label><input id="suspended" type="checkbox"> Include suspended</label>
         </div>
-        <p id="guide"></p>
+        <p id="guide"></p><p id="notice" role="status" hidden></p>
       </div>
       <div class="list">
         <table aria-label="Review history by card">
@@ -477,6 +490,14 @@
     labelCard(item, meta.fields);
     return item;
   }
+  function mergeTitle(item, [id, course, values, lesson, deck]) {
+    if (item.id !== id || (deck != null && item.meta.deck !== String(deck))) return;
+    item.meta.course = course;
+    item.meta.available = !!values;
+    if (!values) return;
+    if (lesson) item.meta.lesson = lesson;
+    labelCard(item, [...values, ...item.meta.fields]);
+  }
   function enrichTitles(session) {
     if (!session.lang || !session.items.length) return;
     const channel = session.channel = document.createElement('script');
@@ -485,11 +506,9 @@
     channel.addEventListener('mgk-titles', event => {
       if (session !== active) return;
       try {
-        for (const [id, course, values] of JSON.parse(event.detail)) {
-          const item = byId.get(id);
-          if (!item) continue;
-          item.meta.course = course;
-          labelCard(item, [...values, ...item.meta.fields]);
+        for (const row of JSON.parse(event.detail)) {
+          const item = byId.get(row[0]);
+          if (item) mergeTitle(item,row);
         }
         queueResults();
       } catch { /* Keep the SQL labels. */ }
@@ -515,7 +534,7 @@
     const minReviews = numberInput('#reviews', 1), maxPct = numberInput('#max', 100);
     find('#guide').textContent = (mode === 'hard' ? 'Under 70% on the last 10 attempts, with at least 5 attempts. ' :
       mode === 'leech' ? 'Leeches have at least ' + minFails + ' lifetime failures. Change Min fails to adjust. ' : '') +
-      'Pass rate includes retries. Select a column to sort.';
+      'Select a title to open the card. Use Back to return here.';
     for (const btn of panel.querySelectorAll('[data-sort]')) {
       const selected = btn.dataset.sort === sort;
       if (!btn.dataset.label) btn.dataset.label = btn.textContent;
@@ -527,7 +546,7 @@
       (suspended || !r.meta.suspended) && r.no >= minFails && r.total >= minReviews && r.pct <= maxPct &&
       (mode !== 'hard' || r.info.level === 'hard') && (!q || r.search.includes(q)));
     matches.sort((a,b) => direction * (a[sort] - b[sort]) || b.no - a.no || a.pct - b.pct || a.id.localeCompare(b.id));
-    if (session.items && offset >= matches.length) offset = 0;
+    if (session.items && offset >= matches.length) offset = Math.max(0, Math.ceil(matches.length/pageSize)-1) * pageSize;
     const fragment = document.createDocumentFragment();
     for (const r of matches.slice(offset,offset + pageSize)) {
       const tr = document.createElement('tr');
@@ -538,19 +557,14 @@
         return td;
       };
       const title = cell('');
-      const name = document.createElement(r.meta.course ? 'b' : 'a');
-      if (!r.meta.course) {
-        const query = new URLSearchParams({originPath:location.pathname, deckId:r.meta.deck});
-        name.href = '/card/' + encodeURIComponent(r.id) + '?' + query;
-        name.addEventListener('click', event => {
-          event.preventDefault();
-          const target = name.pathname + name.search;
-          dialog.close();
-          const router = page.document.getElementById('app')?.__vue_app__?.config?.globalProperties?.$router;
-          if (router?.push) router.push(target);
-          else location.assign(target);
-        });
-      }
+      const name = document.createElement('button');
+      name.type = 'button';
+      name.className = 'open-card';
+      name.dataset.cardId = r.id;
+      name.title = 'Open in Migaku';
+      name.addEventListener('click', event => {
+        if (event.isTrusted) openCard(session,r);
+      });
       name.textContent = r.title;
       const sub = document.createElement('small');
       sub.textContent = sub.title = r.subtitle;
@@ -591,7 +605,133 @@
     direction = mode === 'hard' ? 1 : -1;
     changePage(0);
   }
+  // Keep the exact stats session in memory while Migaku shows its native card.
+  // Never run word actions or deletion here. Those belong to the native viewer.
+  let visit = null;
+  function notice(message = '') {
+    find('#notice').textContent = message;
+    find('#notice').hidden = !message;
+  }
+  function lookupOne(session, item) {
+    // The title scan may still be paging through a large deck.
+    return new Promise(resolve => {
+      const channel = document.createElement('script');
+      const timer = setTimeout(resolve,2500);
+      channel.dataset.lang = session.lang;
+      channel.dataset.cardId = item.id;
+      channel.addEventListener('mgk-titles', e => {
+        clearTimeout(timer);
+        try {
+          const row = JSON.parse(e.detail).find(r => r[0] === item.id);
+          if (row && active === session) mergeTitle(item,row);
+        } catch { /* Leave existing labels intact. */ } finally { resolve(); }
+      },{once:true});
+      try {
+        channel.textContent = '(' + collectionTitles.toString() + ')(document.currentScript)';
+        document.head.append(channel);
+      } catch { clearTimeout(timer); resolve(); }
+      finally { channel.remove(); }
+    });
+  }
+  function endVisit() {
+    const v = visit;
+    visit = null;
+    if (!v) return;
+    clearTimeout(v.timer);
+    v.unsubscribe?.();
+  }
+  function returnToStats(error = '') {
+    const v = visit;
+    endVisit();
+    if (!v || active !== v.session) return;
+    if (v.removed.size) v.session.items = v.session.items.filter(item => !v.removed.has(item.id));
+    if (!finder.isConnected) document.body.append(finder);
+    if (!dialog.open) {
+      find('#search').autofocus = false;
+      dialog.showModal();
+      find('#search').autofocus = true;
+    }
+    renderResults();
+    notice(error);
+    find('button[data-card-id="' + v.id + '"]')?.focus({preventScroll:true});
+    find('.list').scrollTo(v.left,v.top);
+    dialog.scrollTop = v.outer;
+  }
+  async function openCard(session, item) {
+    if (visit || session !== active || session.opening) return;
+    const id = Number(item.id), deckId = Number(item.meta.deck);
+    if (!Number.isSafeInteger(id) || !Number.isSafeInteger(deckId)) return notice('Card ID unavailable. Refresh after syncing.');
+    notice();
+    session.opening = true;
+    try {
+      const props = page.document.getElementById('app')?.__vue_app__?.config?.globalProperties;
+      const list = props?.$pinia?._s?.get('list');
+      const native = list?.data?.find(c => !c.isLesson && c.id === id && c.deckId === deckId);
+      if (!native && (!item.meta.available || (item.meta.course && !item.meta.lesson))) {
+        notice('Finding the card in Migaku…');
+        await lookupOne(session,item);
+      }
+      if (!dialog.open || session !== active || session.path !== location.pathname) return;
+      const course = native?.isLmCard ?? item.meta.course;
+      const lesson = native?.lessonIdForCard ?? item.meta.lesson;
+      if (native?.isLocked || (!native && item.meta.available === false))
+        return notice('Migaku has not made this card available. Check access and refresh.');
+      if (course && (!list?.onClickCard || list.isInitialized === false || !lesson || (!native && !item.meta.available)))
+        return notice('The course or lesson is unavailable. Finish syncing in Collection and press Refresh.');
+      if (!course && !props?.$router?.push) return notice('Wait for Collection to finish loading and try again.');
+      notice();
+      const v = visit = {session, id:item.id, list, removed:new Set(), entered:false,
+        left:find('.list').scrollLeft, top:find('.list').scrollTop, outer:dialog.scrollTop};
+      // Migaku reports confirmed deletes, including when it advances to a neighbour.
+      v.unsubscribe = list?.$onAction?.(({name,args}) => {
+        if (name === 'setJustDeleted' && Array.isArray(args[0])) {
+          for (const n of args[0]) v.removed.add(String(n));
+        }
+      },true);
+      dialog.close();
+      finder.remove();
+      v.timer = setTimeout(() => {
+        if (visit !== v || !checkVisit()) return;
+        if (visit === v && !v.entered) returnToStats('Migaku could not open this card. Refresh and retry.');
+      },4500);
+      if (course) {
+        const card = native || page.JSON.parse(JSON.stringify({
+          id, deckId, isLmCard:true, isLesson:false, isLocked:!item.meta.available, lessonIdForCard:lesson
+        }));
+        list.onClickCard(card,session.path);
+      } else {
+        const query = new URLSearchParams({originPath:session.path,deckId:item.meta.deck});
+        await props.$router.push('/card/' + item.id + '?' + query);
+      }
+      if (visit === v) checkVisit();
+      schedule();
+    } catch {
+      const message = 'Could not open this card. Refresh the list and retry.';
+      if (visit?.session === session) returnToStats(message);
+      else if (active === session) notice(message);
+    } finally { session.opening = false; }
+  }
+  function checkVisit() {
+    const v = visit;
+    if (!v) return false;
+    const path = location.pathname;
+    const inCard = /^\/card(?:-edit(?:-mobile)?)?\/-?\d+\/?$/.test(path);
+    const origin = path.replace(/\/$/,'') === v.session.path.replace(/\/$/,'');
+    if (!origin && !inCard) { reset(); return false; }
+    if (inCard || v.list?.isShowOverlay || v.list?.currentCardDetail?.cardId) {
+      v.entered = true;
+      return true;
+    }
+    if (v.entered) {
+      v.session.path = lastDeck = path;
+      if (selectedLanguage() && selectedLanguage() !== v.session.lang) { reset(); return false; }
+      returnToStats();
+    }
+    return true;
+  }
   function closeFinder() {
+    endVisit();
+    notice();
     clearTimeout(renderTimer);
     if (active?.collection) {
       if (active.channel) active.channel.dataset.stop = '1';
@@ -626,7 +766,7 @@
   }
   find('#launch').onclick = find('#refresh').onclick = openFinder;
   find('#close').onclick = () => dialog.close();
-  dialog.addEventListener('close', () => { if (!dialog.open) closeFinder(); });
+  dialog.addEventListener('close', () => { if (!dialog.open && !visit) closeFinder(); });
   dialog.addEventListener('keydown', e => e.stopPropagation());
   find('#prev').onclick = () => changePage(Math.max(0,offset - pageSize));
   find('#next').onclick = () => changePage(offset + pageSize);
@@ -712,8 +852,10 @@
 
   function update() {
     queued = false;
-    if (/^\/collection(?:\/deck\/[^/]+)?\/?$/.test(location.pathname)) {
-      if (active && (!active.collection || active.path !== location.pathname || active.lang !== selectedLanguage())) reset();
+    if (checkVisit()) return;
+    if (/^\/collection(?:\/(?:deck|course)\/[^/]+)?\/?$/.test(location.pathname)) {
+      const lang = selectedLanguage();
+      if (active && (!active.collection || active.path !== location.pathname || (lang && active.lang !== lang))) reset();
       if (!finder.isConnected) document.body.append(finder);
       return;
     }

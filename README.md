@@ -5,7 +5,7 @@ Two independent Tampermonkey scripts for the Migaku web app. This project is una
 | Install | What it adds |
 | --- | --- |
 | [Migaku Card Badge](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Card-Badge.user.js) | Answer-side review counts and a sortable leech finder in Collection |
-| [MigakuPopupExtended](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js) | Kanji Academy stories, per-character fallback and a read-only second-tab word search |
+| [MigakuPopupExtended](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js) | Kanji Academy stories, personal notes, priority popup tabs and second-tab word previews |
 
 ## Installation and updates
 
@@ -35,19 +35,25 @@ Open [Collection](https://study.migaku.com/collection/) or an individual deck, t
 - **Hard** matches the badge's red dot. It uses up to ten recent attempts and requires at least five.
 - **Leeches** starts at eight lifetime failures. Edit **Min fails** to change the threshold. This filter is local to the panel and never tags or suspends cards.
 
-The panel normally shows the selected language and hides suspended cards. **Last 10** shows passes out of the available recent attempts. The other rates and counts cover all saved graded attempts, including retries. A daily first-try statistic can differ. Select a personal card title to open its details in the same tab. Course cards are listed without a detail link. If Migaku's search module is unavailable, the panel uses local words or card IDs. Use **Refresh** after syncing.
+The panel normally shows the selected language and hides suspended cards. **Last 10** shows passes out of the available recent attempts. The other rates and counts cover all saved graded attempts, including retries. A daily first-try statistic can differ. Select a custom or unlocked course card title to open Migaku’s own viewer in the existing tab. Use the card’s Back control to return to the same search, filters, sort order, page and scroll position. This state lasts while the page is running. Use Migaku’s dictionary on the word you choose for manual tracking, or its own delete control and confirmation. No failure threshold changes a word or deletes a card. After a confirmed deletion Migaku may show a neighbouring card before you press Back. If Migaku's search module is unavailable, the panel uses local words or card IDs. Use **Refresh** after syncing.
 
 ## Kanji popup
 
 Open [Migaku Study](https://study.migaku.com/) in Japanese and let your enrolled Kanji Academy course finish syncing. On the first visit, the script tries to index unlocked kanji in the background. It refreshes after a day when Study is open. In Tampermonkey on the Study page, use **Kanji Academy status** to check the saved count or **Refresh Kanji Academy** to retry.
 
-Open a Migaku dictionary popup and choose **漢**. Each distinct character gets its own source label. Available Academy stories take priority over cached dictionary results. Missing stories, unavailable courses and unknown kanji fall back to [KanjiAPI](https://kanjiapi.dev/). Click a character to open Jisho.
+Open a Migaku dictionary popup and choose **漢**. The first shortcuts are **漢** and the native AI sentence breakdown in its AI group when available. This works on supported web pages, including streaming sites where Migaku’s dictionary and Tampermonkey both run. Chrome’s built-in extension pages are outside Tampermonkey’s reach. Each distinct character gets its own source label. Available Academy stories take priority over cached dictionary results. Missing stories, unavailable courses and unknown kanji fall back to [KanjiAPI](https://kanjiapi.dev/). Click a character to open Jisho.
 
 The popup script runs on HTTP and HTTPS pages because Migaku dictionaries can appear on other websites. Course access runs only on study.migaku.com. A local Tampermonkey cache holds the plain-text stories and components for use across tabs. Clear this cache from the Study tab's Tampermonkey menu before switching accounts on a shared browser. A website may be able to read text displayed in its own popup. Only missing characters are sent to KanjiAPI. The public repository contains no course materials or user data.
 
+### Personal notes
+
+On Study, the **漢** tab looks up notes as you open it. Matching word-card notes appear above the kanji, with a separate label per card. Each unlocked Academy kanji can show its own note even without a story. Use **Add Academy note** or **Edit Academy note** to open the editor. **Save note** writes plain text to that card’s Notes field through Migaku. It preserves the separate story, checks for concurrent edits and will not save a blank note. Use Migaku’s own editor to keep rich text formatting or remove a note.
+
+Personal notes are read on Study and excluded from the story cache. On other websites, choose **My notes in Migaku** with a Japanese Study tab already open. The preview can ask that tab to open the editor. Switch back to Study to save and refresh the preview afterward. Kanji outside your unlocked Academy courses still get the normal dictionary fallback. Refresh the Academy index when you enroll in new levels.
+
 ### Word-card links
 
-Keep one loaded Japanese Study tab open. When a new tab opens a Japanese /collection/word-cards link, the popup script can request up to 50 matching card summaries from the existing tab over a same-origin BroadcastChannel. The preview has a **漢** button and **Refresh**. Grading and editing remain in the main tab. Other Migaku routes retain their usual single-tab behavior.
+Keep one loaded Japanese Study tab open. When a new tab opens a Japanese /collection/word-cards link, the popup script can request up to 50 matching card summaries and their notes from the existing tab over a same-origin BroadcastChannel. The preview has a **漢** button and **Refresh**. Grading and editing remain in the main tab. Other Migaku routes retain their usual single-tab behavior.
 
 The preview requires the script to run at document start. If the normal warning appears, update Tampermonkey, reload the original tab and check site permissions. A private window or a different browser profile will not share the session. A recently closed tab may take up to 95 seconds to expire if its browser process terminated abruptly.
 

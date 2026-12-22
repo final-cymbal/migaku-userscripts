@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.2.1
+// @version      0.3.0
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
 // @author       sguadalupe
-// @description  Show Kanji Academy stories in Migaku’s 漢 tab, with KanjiAPI as a per-character fallback.
+// @description  Show Kanji Academy stories and personal notes for kanji and matching word cards, with KanjiAPI fallback.
 // @license      GPL-3.0
 // @icon         https://study.migaku.com/favicon.ico
 // @match        http://*/*
@@ -154,7 +154,7 @@
         }
       }
       if (!ids.size) return emit({error:'No unlocked Academy kanji found. Check the course in Migaku.'});
-      const cards = [];
+      const cards = [], noteIds = {};
       let failed = 0, consecutive = 0, done = 0;
       const discard = ['notes','extraInfo','audio','images','video','svg','charImage','fontImage','exampleSentences',
         'variants','variantOf','appearsIn','componentIn','radicals','sentence','definitions','targetWord','mnemonics'];
@@ -165,6 +165,7 @@
           consecutive = 0;
           if (!card || isLocked(card.isLocked) || (card.typeId != null && Number(card.typeId) !== 5)) continue;
           if (card.id != null && String(card.id) !== String(id)) continue;
+          if (typeof card.char === 'string' && /^\p{Unified_Ideograph}$/u.test(card.char.trim())) noteIds[card.char.trim()] = id;
           if (!card.char || !card.story || typeof card.story !== 'string') continue;
           const parts = typeof card.components === 'string' ?
             card.components.split(/\r?\n/).map(line => line.split(';', 3)) : [];
@@ -180,8 +181,8 @@
           }
         }
       }
-      if (!cards.length) return emit({error:'No Academy stories returned. The regular kanji lookup is still active.'});
-      emit({cards, partial:failed > 0});
+      if (!cards.length && !Object.keys(noteIds).length) return emit({error:'No Academy stories returned. The regular kanji lookup is still active.'});
+      emit({cards, noteIds, partial:failed > 0});
     } catch { emit({error:'Could not read the course. Let Migaku finish syncing and refresh the Academy index.'}); }
   }
   function readCourse(showProgress) {
@@ -226,7 +227,7 @@
     }
     if (!manual && Date.now() < nextCheck) return;
     const cache = readAcademy();
-    if (!manual && cache.updated && Date.now() - cache.updated < DAY) {
+    if (!manual && cache.noteIds && cache.updated && Date.now() - cache.updated < DAY) {
       nextCheck = cache.updated + DAY;
       return;
     }
@@ -243,9 +244,10 @@
         const info = academyInfo(card);
         if (info) { entries[info.character] = info; count++; }
       }
-      if (!count) { status = 'No usable Academy stories found. KanjiAPI is still available.'; return; }
+      const noteIds = {...(result.partial ? readAcademy().noteIds : {}), ...result.noteIds};
+      if (!count && !Object.keys(noteIds).length) { status = 'No usable Academy stories found. KanjiAPI is still available.'; return; }
       const updated = result.partial ? 0 : Date.now();
-      if (!writeAcademy({updated,entries})) { status = 'Could not save the Academy index.'; return; }
+      if (!writeAcademy({updated,entries,noteIds})) { status = 'Could not save the Academy index.'; return; }
       status = 'Kanji Academy · ' + Object.keys(entries).length + ' stories saved' + (result.partial ? ' (partial, refresh to retry).' : '.');
       if (updated) nextCheck = updated + DAY;
     })().catch(() => { status = 'Could not update Kanji Academy. KanjiAPI is still available.'; })
@@ -336,25 +338,252 @@
   async function findWord(channel) {
     const reply = result => channel.dispatchEvent(new CustomEvent('mpkt-result', {detail:JSON.stringify(result)}));
     try {
-      const {dictForm, secondary} = JSON.parse(channel.dataset.lookup);
+      const {dictForm, secondary, ids} = JSON.parse(channel.dataset.lookup);
       const paths = [...performance.getEntriesByType('resource').map(e => e.name),
                      ...Array.from(document.querySelectorAll('link[rel="modulepreload"]'), el => el.href)];
       const url = paths.reverse().find(x => /^https:\/\/study\.migaku\.com\/assets\/ApiWeb-[\w-]+\.js$/.test(x));
-      if (!url || !document.getElementById('app')?.__vue_app__) throw new Error();
+      const app = document.getElementById('app')?.__vue_app__;
+      if (!url || !app || !document.querySelector('.MIGAKU-SRS[data-mgk-lang-selected="ja"]')) throw new Error();
       const {default: api} = await import(url);
-      const hits = await api.CardMgr_searchByWord({dictForm,secondary,language:'ja',query:'',offset:0,limit:50});
-      if (!Array.isArray(hits)) throw new Error();
-      const rows = [];
+      const user = app.config?.globalProperties?.$pinia?._s?.get('user');
+      const available = c => c && !c.isLocked && !c.del && !c.seedDel;
+      const clean = v => {
+        if (typeof v !== 'string') return '';
+        const t = document.createElement('template');
+        t.innerHTML = v.replace(/<br\s*\/?>|<\/(?:p|div|li)>/gi,'\n');
+        t.content.querySelectorAll('script,style,svg,iframe,object,rt').forEach(n => n.remove());
+        return t.content.textContent.replace(/[\u200b\ufeff]/g,'').replace(/\u00a0/g,' ')
+          .replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim().slice(0,8000);
+      };
+      function personal(value) {
+        // Academy stores the editable story and the personal note separately.
+        if (typeof value === 'string' && value.trim().startsWith('{')) {
+          try { value = JSON.parse(value); } catch { return ''; }
+        }
+        return clean(typeof value === 'object' ? value?.note : value);
+      }
+      const discard = ['audio','images','video','svg','charImage','fontImage','exampleSentences',
+        'variants','appearsIn','componentIn','definitions','components','mnemonics','story'];
+      const templates = new Map(), kanjiNotes = {}, academy = [], rows = [], jobs = [];
+      const isNotes = field => [field?.name,field?.component,field?.type,field?.key,field]
+        .some(v => typeof v === 'string' && /^(?:notes?|notiz(?:en)?|メモ|ノート|備考|notas?)$/i.test(v.trim()));
+      async function wordNote(id, course) {
+        const card = course ? await api.CardMgr_getCourseCard({id,x:true,discard}) : await api.CardMgr_get({id});
+        if (!available(card) || (card.id != null && String(card.id) !== String(id))) return '';
+        const direct = personal(card.notes ?? card.note);
+        if (direct || course || !card.fields) return direct;
+        const fields = card.fields;
+        if (!Array.isArray(fields)) {
+          const key = Object.keys(fields).find(isNotes);
+          return key ? clean(fields[key]?.value ?? fields[key]) : '';
+        }
+        let template = card.cardType;
+        if (!template && card.typeId != null && api.CardTypeMgr_get) {
+          if (!templates.has(card.typeId)) templates.set(card.typeId,api.CardTypeMgr_get({id:card.typeId}));
+          template = await templates.get(card.typeId);
+        }
+        const notes = [];
+        for (const [i,f] of fields.entries()) {
+          if (isNotes(template?.fields?.[i]) || (typeof f === 'object' && isNotes(f))) {
+            const note = clean(f?.value ?? f);
+            if (note) notes.push(note);
+          }
+        }
+        return notes.join('\n');
+      }
+      for (const [ch,id] of ids) {
+        if (!Number.isSafeInteger(id) || id < 1 || !dictForm.includes(ch)) continue;
+        jobs.push(async () => {
+          const c = await api.CardMgr_getCourseCard({id,x:true,discard});
+          if (!available(c) || (c.id != null && String(c.id) !== String(id)) ||
+              (c.typeId != null && Number(c.typeId) !== 5) || c.char?.trim() !== ch) return;
+          academy.push(ch);
+          const note = personal(c.notes ?? c.note);
+          if (note) kanjiNotes[ch] = note;
+        });
+      }
+      let hits = [];
+      try {
+        hits = await api.CardMgr_searchByWord({dictForm,secondary,language:'ja',query:'',offset:0,limit:50});
+      } catch { /* Still show the Academy notes. */ }
+      if (!Array.isArray(hits)) hits = [];
+      if (!secondary && !hits.length && api.CardMgr_search) {
+        // Some popups expose no reading. Never attach a partial sentence match.
+        const norm = s => clean(s).normalize('NFKC').replace(/\[[^\]]+\]/g,'').trim();
+        try {
+          const found = await api.CardMgr_search({query:dictForm,queryField:'',kind:'ALL',
+            deckIds:[],typeIds:[],lang:'ja',offset:0,limit:50});
+          hits = found.filter(h => norm(h.card?.targetWord || h.card?.primary) === norm(dictForm));
+        } catch { /* An empty result is valid. */ }
+      }
+      const seen = new Set();
       for (const hit of hits.slice(0,50)) {
         const c = hit?.card;
-        if (!c || hit.isLocked || c.isLocked) continue;
-        if (hit.type !== 'CustomCard' && !(hit.type === 'CourseCard' && (c.isSample || c.isLocked === false))) continue;
+        if (!available(c) || hit.isLocked) continue;
+        const course = hit.type === 'CourseCard';
+        const allowed = c.isSample || (!user?.isFreeTrial &&
+          (c.isLocked === false || c.isLocked === 0 || (user?.isFreeTrial === false && user.subscriptionTierInitialized !== false)));
+        if (hit.type !== 'CustomCard' && !(course && allowed)) continue;
+        const id = Number(c.cardId ?? c.id);
+        const valid = Number.isSafeInteger(id) && id !== 0;
+        if (valid && seen.has(id)) continue;
+        if (valid) seen.add(id);
         const text = v => typeof v === 'string' ? v.slice(0,1000) : '';
-        rows.push({ title:text(c.targetWord || c.primary), subtitle:text(c.secondary),
-                    interval:Number(c.interval)||0, course:hit.type === 'CourseCard' });
+        const row = {title:text(c.targetWord || c.primary), subtitle:text(c.secondary),
+          interval:Number(c.interval)||0, course, id:valid ? id : null};
+        rows.push(row);
+        if (valid && !ids.some(pair => pair[1] === id)) jobs.push(async () => {
+          const note = await wordNote(id,course);
+          if (note) row.note = note;
+        });
       }
-      reply({rows, more:hits.length >= 50, hidden:rows.length < hits.length});
+      async function reader() {
+        while (jobs.length && !channel.dataset.stop) {
+          try { await jobs.shift()(); } catch { /* A missing note must not hide another card. */ }
+        }
+      }
+      await Promise.all([reader(),reader(),reader()]);
+      if (!channel.dataset.stop) reply({rows,kanjiNotes,academy,more:hits.length >= 50,hidden:rows.length < hits.length});
     } catch { reply({error:true}); }
+  }
+  async function localLookup({dictForm,secondary}) {
+    if (!IS_STUDY || !dictForm || dictForm.length > 128 || secondary.length > 128) return {};
+    if (syncing) await Promise.race([syncing,new Promise(r => setTimeout(r,1500))]);
+    const map = readAcademy().noteIds || {};
+    const ids = extractUniqueKanji(dictForm).filter(ch => map[ch]).map(ch => [ch,Number(map[ch])]);
+    return new Promise(resolve => {
+      const channel = document.createElement('script');
+      const timer = setTimeout(() => { channel.dataset.stop = 'yes'; resolve({}); },6000);
+      channel.dataset.lookup = JSON.stringify({dictForm,secondary,ids});
+      channel.addEventListener('mpkt-result', e => {
+        clearTimeout(timer);
+        try { resolve(JSON.parse(e.detail)); } catch { resolve({}); }
+      }, {once:true});
+      try {
+        channel.textContent = '(' + findWord.toString() + ')(document.currentScript);';
+        document.head.append(channel);
+      } catch { clearTimeout(timer); resolve({}); }
+      finally { channel.remove(); }
+    });
+  }
+  // Only the main, signed-in Study tab runs this editor. No other tab can
+  // supply the note text, choose the card ID or save on the user's behalf.
+  async function academyEditor(channel) {
+    if (location.origin !== 'https://study.migaku.com' || document.getElementById('mpkt-editor')) return;
+    const {id,ch} = JSON.parse(channel.dataset.target);
+    if (!Number.isSafeInteger(id) || id <= 0 || !/^\p{Unified_Ideograph}$/u.test(ch)) return;
+    const host = document.createElement('div');
+    host.id = 'mpkt-editor';
+    const root = host.attachShadow({mode:'open'});
+    root.innerHTML = `
+      <style>
+        dialog{color-scheme:dark;box-sizing:border-box;width:min(420px,94vw);max-height:88dvh;overflow:auto;
+          border:1px solid #49466d;border-radius:20px;background:#1f2045;color:#f6f5ff;padding:21px;
+          font:14px/1.5 system-ui,sans-serif;box-shadow:0 12px 60px #0005;margin:auto}
+        dialog::backdrop{background:#07021ba6}
+        header{display:flex;align-items:center;gap:14px;margin-bottom:12px}
+        b{font:36px/1.25 system-ui,sans-serif} strong{font-size:17px}
+        textarea{resize:vertical;min-height:110px;width:100%;box-sizing:border-box;border:1px solid #6b6794;
+          background:#11112e;color:inherit;font:16px/1.5 system-ui,sans-serif;padding:12px;border-radius:11px}
+        p{font-size:13px;color:#cecee7;margin:8px 0 16px}
+        footer{display:flex;justify-content:flex-end;gap:8px}
+        button{font:600 14px system-ui;border:none;border-radius:10px;padding:11px 16px;cursor:pointer;
+          color:white;background:#3b3b64}
+        #save{background:#64e1c4;color:#101538}button:disabled{opacity:.48;cursor:default}
+      </style>
+      <dialog aria-label="Academy note">
+        <header><b></b><strong>My Academy note</strong></header>
+        <textarea disabled rows="5" aria-label="Note" placeholder="Write your mnemonic or a reminder"></textarea>
+        <p role="status">Opening your Academy card…</p>
+        <footer><button id="cancel">Cancel</button><button id="save" disabled>Save note</button></footer>
+      </dialog>`;
+    document.body.append(host);
+    const el = s => root.querySelector(s);
+    const dialog = el('dialog'), field = el('textarea'), status = el('p'), save = el('#save'), cancel = el('#cancel');
+    el('b').textContent = ch;
+    let saving = false;
+    dialog.onclose = () => host.remove();
+    dialog.oncancel = e => { if (saving) e.preventDefault(); };
+    cancel.onclick = () => { if (!saving) dialog.close(); };
+    for (const key of ['keydown','keyup','keypress','pointerdown','click','touchstart','touchend']) {
+      dialog.addEventListener(key, e => e.stopPropagation());
+    }
+    dialog.showModal();
+    try {
+      const paths = [...performance.getEntriesByType('resource').map(e => e.name),
+                     ...Array.from(document.querySelectorAll('link[rel="modulepreload"]'), el => el.href)];
+      const url = paths.reverse().find(x => /^https:\/\/study\.migaku\.com\/assets\/ApiWeb-[\w-]+\.js$/.test(x));
+      const app = document.getElementById('app')?.__vue_app__;
+      const japanese = () => document.querySelector('.MIGAKU-SRS[data-mgk-lang-selected="ja"]');
+      if (!url || !app || !japanese()) throw new Error();
+      const {default: api} = await import(url);
+      if (typeof api.CardMgr_updateNote !== 'function') throw new Error();
+      const read = async () => {
+        if (!japanese() || document.getElementById('app')?.__vue_app__ !== app) throw new Error();
+        const c = await api.CardMgr_getCourseCard({id,x:true});
+        if (!c || String(c.id) !== String(id) || c.char?.trim() !== ch ||
+            Number(c.typeId) !== 5 || c.isLocked || c.del || c.seedDel) throw new Error();
+        const notes = c.notes ? JSON.parse(c.notes) : {};
+        if (!notes || typeof notes !== 'object' || Array.isArray(notes) ||
+            (notes.note != null && typeof notes.note !== 'string')) throw new Error();
+        return notes;
+      };
+      const baseline = (await read()).note ?? '';
+      if (!dialog.open) return;
+      const t = document.createElement('template');
+      t.innerHTML = baseline.replace(/<br\s*\/?>|<\/(?:p|div|li)>/gi,'\n');
+      t.content.querySelectorAll('script,style,svg,iframe,object').forEach(n => n.remove());
+      const original = t.content.textContent.replace(/\u00a0/g,' ').trim();
+      field.value = original;
+      field.disabled = false;
+      field.focus();
+      status.textContent = 'Saves as plain text in Notes. Your Academy story stays unchanged.';
+      field.oninput = () => {
+        save.disabled = saving || !field.value.trim() || field.value.trim() === original;
+      };
+      save.onclick = async event => {
+        const value = field.value.trim();
+        if (!event.isTrusted || !value || value === original || saving || !dialog.open) return;
+        saving = field.disabled = save.disabled = cancel.disabled = true;
+        status.textContent = 'Saving…';
+        try {
+          const latest = await read();
+          if ((latest.note ?? '') !== baseline) {
+            status.textContent = 'Your note changed elsewhere. Copy your draft and reopen before saving.';
+            field.readOnly = true;
+            return;
+          }
+          if (!dialog.open || !host.isConnected || !japanese()) return;
+          const escaped = value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>');
+          const note = JSON.stringify({...latest,note:escaped});
+          await api.CardMgr_updateNote({id,note});
+          if ((await read()).note !== escaped) throw new Error();
+          channel.dispatchEvent(new CustomEvent('mpkt-saved',{detail:value}));
+          dialog.close();
+        } catch {
+          status.textContent = 'Save could not be verified. Copy your draft and check the card in Study.';
+          field.readOnly = true;
+        } finally {
+          saving = field.disabled = cancel.disabled = false;
+          if (field.readOnly) { save.disabled = true; field.oninput = null; }
+        }
+      };
+    } catch { status.textContent = 'This card cannot be edited here. Open it in Kanji Academy.'; }
+  }
+  function openEditor(ch, onSaved) {
+    if (!IS_STUDY || !SINGLE.test(ch) || !document.querySelector('.MIGAKU-SRS[data-mgk-lang-selected="ja"]')) return;
+    const id = Number(readAcademy().noteIds?.[ch]);
+    if (!Number.isSafeInteger(id) || id <= 0) return notify('Refresh Kanji Academy and try again.');
+    const channel = document.createElement('script');
+    channel.dataset.target = JSON.stringify({id,ch});
+    channel.addEventListener('mpkt-saved', e => {
+      onSaved?.(e.detail);
+      notify('Academy note saved · ' + ch);
+    },{once:true});
+    try {
+      channel.textContent = '(' + academyEditor.toString() + ')(document.currentScript);';
+      document.head.append(channel);
+    } finally { channel.remove(); }
   }
   function registerWordOwner() {
     if (!IS_STUDY || typeof BroadcastChannel !== 'function') return;
@@ -367,19 +596,19 @@
           bus = new BroadcastChannel(VIEW_KEY);
           bus.onmessage = event => {
             const msg = event.data;
-            if (msg?.kind !== 'lookup' || msg.owner !== id || !/^[\da-f-]{36}$/.test(msg.token)) return;
+            if (msg?.owner !== id || !/^[\da-f-]{36}$/.test(msg.token)) return;
+            if (msg.kind === 'open-editor' && typeof msg.ch === 'string' && SINGLE.test(msg.ch)) {
+              openEditor(msg.ch);
+              return;
+            }
+            if (msg.kind !== 'lookup') return;
             let params;
             try { params = lookupParams(new URL(msg.url)); } catch { return; }
             if (!params) return;
-            const channel = document.createElement('script');
-            const send = result => bus?.postMessage({kind:'reply',token:msg.token,result});
-            channel.dataset.lookup = JSON.stringify(params);
-            channel.addEventListener('mpkt-result', e => {
-              try { send(JSON.parse(e.detail)); } catch { send({error:true}); }
-            }, {once:true});
-            channel.textContent = '(' + findWord.toString() + ')(document.currentScript);';
-            document.head.append(channel);
-            channel.remove();
+            const target = bus;
+            localLookup(params).then(result => {
+              if (target === bus) target.postMessage({kind:'reply',token:msg.token,result});
+            });
           };
         }
         localStorage.setItem(VIEW_KEY, JSON.stringify({id,time:Date.now()}));
@@ -437,6 +666,7 @@
     const tools = createElement('div','actions'), again = createElement('button','','Refresh');
     const chars = extractUniqueKanji(query.dictForm);
     const panel = createElement('div',INJECTED_PANEL_CLASS);
+    let currentNotes;
     panel.hidden = true;
     if (chars.length) {
       const kanji = createElement('button','','漢  Kanji');
@@ -444,8 +674,10 @@
         if (!panel.hidden) { panel.hidden = true; return; }
         renderLoading(panel,query.dictForm);
         renderRows(panel,await fetchKanjiRows(chars));
+        applyNotes(panel,currentNotes,false);
       };
       tools.append(kanji);
+      if (location.hash === '#notes') kanji.click();
     }
     tools.append(again);
     main.append(bar,createElement('h1','',query.dictForm),createElement('p','',query.secondary),tools,panel,label,list);
@@ -454,6 +686,8 @@
     let activeBus, timeout;
     function ask() {
       activeBus?.close(); clearTimeout(timeout);
+      currentNotes = null;
+      applyNotes(panel,null,false);
       list.replaceChildren(); label.textContent = 'Looking up cards…';
       const bus = activeBus = new BroadcastChannel(VIEW_KEY);
       const token = crypto.randomUUID();
@@ -465,12 +699,15 @@
           list.append(createElement('p','','Switch to your existing Migaku tab, let it load, then return and press Refresh. If it is closed, reload this tab once the session has ended.'));
           return;
         }
+        currentNotes = result;
+        applyNotes(panel,result,false);
         label.textContent = result.rows.length ? 'Matching cards' : 'No preview available';
         for (const row of result.rows) {
           const card = createElement('section','preview');
           card.append(createElement('b','',plain(row.title) || query.dictForm),
             createElement('p','',plain(row.subtitle,1000)),
             createElement('small','',(row.course?'Course':'Personal') + ' · ' + (row.interval>0 ? Math.round(row.interval)+' day interval' : 'New')));
+          if (row.note) card.append(noteBlock('My word note',row.note));
           list.append(card);
         }
         if (result.more || result.hidden) list.append(createElement('p','','Preview shows up to 50 results and omits unavailable cards and lessons.'));
@@ -658,7 +895,7 @@
       if (changed) scheduleScan();
     });
     observedRoots.set(root, observer);
-    observer.observe(root, {childList:true, subtree:true, attributes:true, attributeFilter:["data-mgk-term"]});
+    observer.observe(root, {childList:true, subtree:true, attributes:true, attributeFilter:["data-mgk-term","data-mgk-secondary","aria-label"]});
     scheduleScan();
   }
   function injectStyles(root) {
@@ -666,9 +903,16 @@
     styledRoots.add(root);
     const style = document.createElement("style");
     style.textContent = `
-    .MPKT__navItem {
-      list-style: none;
+    .UiDictMedia__nav__list:has(> .MPKT__navItem),
+    .UiDictMedia__nav__group__list:has(> .MPKT__priority) { display:flex; align-items:center; }
+    .MPKT__navItem { list-style:none; order:-3!important; flex-shrink:0; }
+    .MPKT__priority { order:-2!important; }
+    .MPKT__edit {
+      background:rgba(130,133,230,.12); border:1px solid #8889d982; border-radius:9px;
+      color:inherit; font:600 12px/1.4 system-ui,sans-serif; padding:7px 10px; cursor:pointer;
+      white-space:normal; margin:4px 0;
     }
+    .MPKT__edit:hover { background:rgba(130,133,230,.23); }
 
     .${INJECTED_TAB_CLASS}[aria-selected="true"] {
       background: var(--accent-1, rgba(124, 58, 237, 0.14));
@@ -697,6 +941,21 @@
       padding: 12px 14px 14px;
     }
 
+    .MPKT__note {
+      margin: 8px 0;
+      padding: 9px 12px;
+      border-left: 3px solid #8791ee;
+      background: rgba(130, 133, 230, .13);
+      border-radius: 0 9px 9px 0;
+      color: inherit;
+      font: 14px/1.5 system-ui, sans-serif;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .MPKT__note strong { display:block; font-size:12px; margin-bottom:3px; }
+    .MPKT__notesLink { color:inherit; display:inline-block; padding:6px; font-size:13px; }
     .MPKT__list {
       display: grid;
       gap: 8px;
@@ -1017,6 +1276,62 @@
     line.append(labelElement, readingsElement);
     return line;
   }
+  function popupParams(entry,word) {
+    for (const a of entry.querySelectorAll('a[href*="/collection/word-cards"]')) {
+      try {
+        const query = lookupParams(new URL(a.href));
+        if (query?.dictForm === word) return query;
+      } catch { /* No usable link. */ }
+    }
+    const header = entry.querySelector('.UiDictEntry__header [data-mgk-term]');
+    const secondary = header?.getAttribute('data-mgk-secondary') || header?.getAttribute('data-mgk-reading') || '';
+    return {dictForm:word,secondary,language:'ja'};
+  }
+  function noteBlock(title,note) {
+    const block = createElement('div','MPKT__note');
+    block.append(createElement('strong','',title),createElement('div','',note));
+    return block;
+  }
+  function applyNotes(panel,result,includeWords = true) {
+    panel.querySelectorAll('.MPKT__note,.MPKT__edit').forEach(n => n.remove());
+    const list = panel.querySelector('.MPKT__list');
+    if (!list) return;
+    if (includeWords) {
+      const words = document.createDocumentFragment();
+      for (const r of result?.rows || []) {
+        if (!r.note) continue;
+        const title = 'My word note · ' + (plain(r.title,80) || 'Card') + (r.id ? '  #' + r.id : '');
+        words.append(noteBlock(title,r.note));
+      }
+      list.prepend(words);
+    }
+    for (const row of list.querySelectorAll('.MPKT__row')) {
+      const ch = row.querySelector('.MPKT__character')?.textContent;
+      const note = result?.kanjiNotes?.[ch];
+      const content = row.querySelector('.MPKT__content');
+      if (note) content.append(noteBlock('My Academy note · ' + ch,note));
+      if (!result?.academy?.includes(ch)) continue;
+      const edit = createElement('button','MPKT__edit', (note ? 'Edit' : 'Add') + ' Academy note' + (includeWords ? '' : ' in Study'));
+      edit.type = 'button';
+      edit.onclick = event => {
+        event.stopPropagation();
+        if (!event.isTrusted) return;
+        if (includeWords) {
+          openEditor(ch, value => {
+            if (!row.isConnected) return;
+            result.kanjiNotes[ch] = value;
+            applyNotes(panel,result);
+          });
+        } else {
+          const bus = new BroadcastChannel(VIEW_KEY);
+          bus.postMessage({kind:'open-editor',owner:owner(),token:crypto.randomUUID(),ch});
+          bus.close();
+          edit.textContent = 'Switch to Study to edit · Refresh here after saving';
+        }
+      };
+      content.append(edit);
+    }
+  }
   async function showKanjiTab(entry) {
     const state = ensurePopupState(entry);
     const panel = getPanel(entry);
@@ -1047,6 +1362,8 @@
     }
     renderLoading(injectedPanel, word);
     if (IS_STUDY && !nextCheck) syncAcademy();
+    const params = popupParams(entry,word);
+    const lookup = IS_STUDY ? localLookup(params) : null;
     const rows = await fetchKanjiRows(characters);
     if (state.renderToken !== renderToken || !entry.isConnected) return;
     if (getTargetWord(entry) !== word) { deactivateKanjiTab(entry); return; }
@@ -1055,6 +1372,19 @@
       return;
     }
     renderRows(injectedPanel, rows);
+    if (lookup) {
+      const result = await lookup;
+      if (state.renderToken !== renderToken || !state.active || !entry.isConnected ||
+          getTargetWord(entry) !== word || popupParams(entry,word).secondary !== params.secondary) return;
+      applyNotes(injectedPanel,result);
+    } else {
+      // Personal notes stay on the Study origin, including for third-party popups.
+      const link = createElement('a','MPKT__notesLink','My notes in Migaku ↗');
+      link.href = 'https://study.migaku.com/collection/word-cards?' + new URLSearchParams(params) + '#notes';
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      injectedPanel.prepend(link);
+    }
   }
   function createKanjiTab(entry) {
     const state = ensurePopupState(entry);
@@ -1102,6 +1432,25 @@
     navList.appendChild(item);
     return button;
   }
+  // Put the existing grammar tab first within Migaku's AI group. Keep the
+  // original Vue elements and their click handlers, including in shadow roots.
+  function prioritize(entry) {
+    const nav = entry.querySelector(NAV_LIST_SELECTOR);
+    if (!nav) return;
+    const items = Array.from(nav.querySelectorAll('button,[role="tab"]'));
+    const grammar = items.find(btn => {
+      const label = [btn.getAttribute('aria-label'),btn.title,btn.dataset.tab,btn.textContent].join(' ');
+      return /gpt[-_ ]?grammar|sentence[-_ ]?breakdown|break down (?:the )?sentence|satzanalyse|文法解説|文の分解/i.test(label);
+    });
+    const priority = new Set();
+    if (grammar) {
+      for (let n = grammar; n && n !== nav; n = n.parentElement) {
+        if (n.tagName === 'LI' || n.parentElement === nav) priority.add(n);
+      }
+    }
+    for (const n of nav.querySelectorAll('.MPKT__priority')) if (!priority.has(n)) n.classList.remove('MPKT__priority');
+    priority.forEach(n => n.classList.add('MPKT__priority'));
+  }
   function scanPopups() {
     const roots = observedRoots.keys();
     const popups = queryAllAcrossRoots(POPUP_SELECTOR, roots);
@@ -1112,6 +1461,7 @@
         const current = popupStates.get(target);
         if (current?.active && current.word !== getTargetWord(target)) deactivateKanjiTab(target);
         createKanjiTab(target);
+        prioritize(target);
         bindNativeTabListeners(target);
       }
     }
