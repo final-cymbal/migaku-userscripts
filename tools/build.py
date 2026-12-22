@@ -77,6 +77,14 @@ body=body[:body.index('  var _GM_xmlhttpRequest')] + '''
     return filterCache.get(filterId) || [];
   }
 ''' + body[body.index('  const FILTER_OPTIONS = ['):]
+# Retain the grid's visual order on a narrow screen. CSS changes only the
+# reading view, without writing new coordinates to the user's saved layout.
+grid_item='key: l.i,\n          ref_for: true'
+css_hook='importCSS(integrationCss);'
+assert body.count(grid_item)==body.count(css_hook)==1
+body=body.replace(grid_item, grid_item+',\n          style: { order: l.y * 12 + l.x }')
+mobile_css=(tools/'stats-mobile.css').read_text(encoding='utf-8')
+body=body.replace(css_hook,'importCSS(integrationCss + '+json.dumps(mobile_css)+');')
 # The app's other queries stay intact.
 i=body.index('  const KANJI_BY_JLPT_QUERY')
 j=body.index('  const DECKS_QUERY',i)
@@ -111,7 +119,7 @@ src=header+'''
 // Original Migaku Custom Stats 0.3.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Original script: https://greasyfork.org/scripts/532595
 // Upstream source: https://github.com/SebastianGuadalupe/MigakuStats
-// Modified by final-cymbal on 2026-12-22 for offline dependencies and iPhone updates.
+// Modified by final-cymbal on 2026-12-22 for offline dependencies, iPhone updates and a compact mobile layout.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
 // Source and build instructions: https://github.com/final-cymbal/migaku-userscripts
@@ -182,7 +190,7 @@ src=src[:src.rindex('})();')]+'''\n  /* sql.js 1.13.0, dist/sql-asm.js from http
 url = 'https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/ios/'
 scripts = [
     ('Migaku-Card-Badge',src,'.1'),
-    ('Migaku-Custom-Stats',portable_stats,'.2'),
+    ('Migaku-Custom-Stats',portable_stats,'.3'),
     ('MigakuPopupExtended',desktop_source('MigakuPopupExtended.user.js'),''),
     ('Migaku-Mobile',desktop_source('Migaku-Mobile.user.js'),''),
 ]

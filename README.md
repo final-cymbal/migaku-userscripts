@@ -36,6 +36,8 @@ Leave update checks enabled. Desktop Badge, Mobile and PopupExtended use this re
 
 **Migaku Mobile 2.0** applies Migaku's dark palette on the Study website. It isolates the app's automatic colour preference from phone changes and leaves saved theme and swipe settings alone. Use Migaku's own swipe option. If iOS Dark Mode still blanks the page, exclude study.migaku.com from any separate Safari darkening extension or temporarily switch iOS to Light and reload. The mobile palette stays dark even with iOS in Light.
 
+**Custom Stats 0.3.0.3** stacks charts in a single column on narrow screens. The **Decks** and **Layout** buttons sit above the charts. Tap **Layout** to edit the original grid. The compact view follows the saved order without changing your layout.
+
 **Updating older ZIP installs** requires this import once. Older Mobile builds disabled updates, and the previous badge and stats used desktop downloads. The new [iPhone scripts](ios/) each check a small metadata file and download the portable build from this repository. Custom Stats follows the packaged version here. New upstream changes require another portable build. Keep automatic update checks enabled and allow automatic installation if desired. If raw.githubusercontent.com is blocked, import the latest ZIP again. A successful ZIP import alone does not test access to the update host.
 
 ### Japanese Study shortcuts on desktop and iPhone
@@ -81,7 +83,11 @@ Open [Collection](https://study.migaku.com/collection/) or an individual deck, t
 - **Hard** matches the badge's red dot. It uses up to ten recent attempts and requires at least five.
 - **Leeches** starts at eight lifetime failures. Edit **Min fails** to change the threshold. This filter is local to the panel and never tags or suspends cards.
 
-**Track a word from a difficult card** with Migaku Card Badge 1.5.1 on desktop or 1.5.1.1 on iPhone. In **Leeches**, **Hard** or **All reviewed**, select **Track** beside a Japanese custom or unlocked course card. This opens the same picker as in Study and works even without PopupExtended installed.
+**Track a word from a difficult card** with Migaku Card Badge 1.5.2 on desktop or 1.5.2.1 on iPhone. In **Leeches**, **Hard** or **All reviewed**, select **Track** beside a Japanese custom or unlocked course card. This opens the same picker as in Study and works even without PopupExtended installed.
+
+On phones, tap **Filters** for the failure threshold, minimum reviews, maximum pass rate and suspended cards. **Search** opens the keyboard only when tapped.
+
+For Academy decks, Card Stats reads titles from Migaku’s course summaries. If a row still shows a card ID, tap **Track** to check the card directly. Locked cards stay unavailable. A kanji needs a recognized dictionary entry to be tracked.
 
 The picker preselects a single identified target if it is untracked. Keep that selection or choose another word or individual kanji, check the reading and press **Track** with its name to confirm. Green checkmarks show existing tracking. **Done** returns you to the same results and scroll position. Opening the picker leaves tracking unchanged.
 
@@ -113,7 +119,7 @@ The preview requires the script to run at document start. If the normal warning 
 
 ## Maintenance
 
-Edit the shared word picker in [tools/tracking.js](tools/tracking.js). Bump the version of each affected desktop script before publishing. From the repository root, run `python3 tools/build.py` to embed the picker in both standalone scripts and regenerate the iPhone scripts, metadata and ZIP. Then run `python3 tools/player.py` to regenerate the player snippet from PopupExtended. The build checks that each desktop script ends with the full GPL text from [LICENSE](LICENSE). Keep that comment intact when editing. The player snippet and iPhone scripts receive the same notice automatically. The build downloads inputs pinned by SHA-256 in [tools/inputs.json](tools/inputs.json). The cache is ignored by Git. Review source changes and the pinned hashes before updating dependencies. Verify each script with `node --check` and check the archive with `python3 -m zipfile -t Migaku-iPhone-Update.zip`. Commit the generated files together with their sources.
+Edit the shared word picker in [tools/tracking.js](tools/tracking.js) and the portable dashboard layout in [tools/stats-mobile.css](tools/stats-mobile.css). Bump the version of each affected desktop script before publishing. From the repository root, run `python3 tools/build.py` to embed the picker in both standalone scripts and regenerate the iPhone scripts, metadata and ZIP. Then run `python3 tools/player.py` to regenerate the player snippet from PopupExtended. The build checks that each desktop script ends with the full GPL text from [LICENSE](LICENSE). Keep that comment intact when editing. The player snippet and iPhone scripts receive the same notice automatically. The build downloads inputs pinned by SHA-256 in [tools/inputs.json](tools/inputs.json). The cache is ignored by Git. Review source changes and the pinned hashes before updating dependencies. Verify each script with `node --check` and check the archive with `python3 -m zipfile -t Migaku-iPhone-Update.zip`. Commit the generated files together with their sources.
 
 Migaku's interface and internal data structures can change. Test both a new card and a repeated card, a mixed-source word, the normal dictionary tabs and a second-tab lookup after updates. The Academy and word preview features depend on the web app's loaded course and search modules. If a browser blocks these integrations, the normal KanjiAPI fallback can still work.
 

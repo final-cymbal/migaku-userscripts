@@ -1,0 +1,123 @@
+/* SPDX-License-Identifier: GPL-3.0-only
+   Compact reading view only. Keep the original grid and its saved coordinates in edit mode. */
+@media (max-width: 680px) {
+  #migaku-custom-stats-vue-container { padding-bottom: 24px }
+  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child {
+    gap: 8px !important;
+    margin-bottom: 6px !important;
+  }
+  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child > .MCS__floating-button {
+    position: relative !important;
+    inset: auto !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    flex: 1;
+    width: auto;
+    font-size: 13px;
+    padding: 3px 8px;
+    min-height: 38px;
+    height: auto;
+    border-radius: 12px;
+    color: inherit;
+    background: var(--background-elevation-2, #8882cf20);
+    z-index: auto !important;
+  }
+  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child > button .UiButton__icon {
+    position: static;
+    transform: none;
+  }
+  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) .deck-selector::after { content: "Decks" }
+  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) .MCS__shuffle-button::after { content: "Layout" }
+  #migaku-custom-stats-vue-container .vgl-layout:not(:has(.-no-events)) {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    height: auto !important;
+  }
+  #migaku-custom-stats-vue-container .vgl-layout:not(:has(.-no-events)) > .vgl-item:not(.vgl-item--placeholder) {
+    position: relative !important;
+    inset: auto !important;
+    flex: none;
+    width: 100% !important;
+    height: auto !important;
+    transform: translate(0,0) !important;
+    transition: none;
+    touch-action: auto;
+  }
+  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) .Statistic__card {
+    padding: 10px 12px;
+    height: auto;
+    min-height: 0;
+    border-radius: 16px;
+  }
+  #migaku-custom-stats-vue-container .MCS__card-content .Statistic__title {
+    margin: 0 36px 6px 0;
+    font-size: 16px;
+    line-height: 28px;
+  }
+  #migaku-custom-stats-vue-container .MCS__card-content .MCS__floating-button {
+    top: 4px !important;
+    right: 6px !important;
+    width: 38px;
+    height: 38px;
+    min-height: 0;
+    padding: 5px;
+    color: inherit;
+    background: transparent;
+  }
+  #migaku-custom-stats-vue-container [data-card-id]:is([data-card-id="CardsDue"],[data-card-id="ReviewHistory"],[data-card-id="ReviewIntervals"],[data-card-id="TimeChart"],[data-card-id="KnownWordHistory"]) .MCS__card-content:not(.-no-events) .Statistic__title + div {
+    height: 198px !important;
+    min-width: 0 !important;
+  }
+  #migaku-custom-stats-vue-container [data-card-id="WordCount"] .MCS__card-content:not(.-no-events) .Statistic__title + div {
+    height: auto !important;
+  }
+  #migaku-custom-stats-vue-container :is(.MCS__wordcount,.MCS__character-chart) {
+    width: 100%;
+    margin: 0;
+    gap: 6px;
+  }
+  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) {
+    width: 100%;
+    font-size: 13px;
+  }
+  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) > div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px 10px;
+  }
+  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) span+span {
+    margin-left: 3px;
+  }
+  #migaku-custom-stats-vue-container :is(.MCS__wordcount__piechart,.MCS__character-stats__chart) {
+    width: 100%;
+    height: 128px;
+    min-width: 0;
+  }
+  #migaku-custom-stats-vue-container [data-card-id="CharacterStats"] .MCS__card-content:not(.-no-events) .Statistic__title + div {
+    height: clamp(390px,63dvh,540px) !important;
+  }
+  #migaku-custom-stats-vue-container [data-card-id="StudyStatistics"] .Statistic__title + div { padding: 0 !important }
+  #migaku-custom-stats-vue-container .MCS__study-grid {
+    grid-template-columns: repeat(2, minmax(0,1fr));
+    gap: 6px;
+    margin: 4px 0 10px;
+  }
+  #migaku-custom-stats-vue-container .MCS__stat-box { padding: 7px 4px }
+  #migaku-custom-stats-vue-container .MCS__stat-label { font-size: 12px; line-height: 1.3 }
+  #migaku-custom-stats-vue-container .MCS__stat-value { font-size: 18px; margin-bottom: 2px }
+  #migaku-custom-stats-vue-container .UiTypo__heading4 { font-size: 14px; margin: 6px 0 0 }
+  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) .NativeStatsCard,
+  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) :is(#original-stats-card-container,#original-streak-hero-container) {
+    height: auto;
+  }
+  #migaku-custom-stats-vue-container .MCS__character-chart { margin-bottom: 10px }
+  #migaku-custom-stats-vue-container .MCS__character-grid { grid-auto-rows: max-content; align-content: start; gap: 6px }
+  #migaku-custom-stats-vue-container .NativeStatsCard .StatisticV2__activityCard {
+    padding: 12px;
+    min-height: auto;
+  }
+}

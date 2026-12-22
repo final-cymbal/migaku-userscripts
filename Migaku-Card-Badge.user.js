@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Card Badge
 // @namespace    local.migaku.card-badge
-// @version      1.5.1
+// @version      1.5.2
 // @description  Show review history on card backs and find leeches and track selected words in Collection.
 // @icon         https://study.migaku.com/favicon.ico
 // @license      GPL-3.0
@@ -686,21 +686,27 @@
       if (!url) return reply(unavailable);
       const {default:api}=await import(url);
       const user=app.config?.globalProperties?.$pinia?._s?.get('user');
-      const rows=await api.CardMgr_search({query:'',queryField:'',kind:'CARD_IDS',cardIds:[id],
-        deckIds:[],typeIds:[],offset:0,limit:50,lang:'ja'});
-      const hit=rows?.find(r=>String(r.card?.cardId ?? r.card?.id)===String(id));
-      const c=hit?.card, course=hit?.type==='CourseCard';
+      // Course cards need not be present in Collection's generic search.
+      // A lookup by exact ID must still confirm the live card and access on every save.
+      let hit;
+      try {
+        const rows=await api.CardMgr_search({query:'',queryField:'',kind:'CARD_IDS',cardIds:[id],
+          deckIds:[],typeIds:[],offset:0,limit:50,lang:'ja'});
+        hit=rows?.find(r=>String(r.card?.cardId ?? r.card?.id)===String(id));
+      } catch { /* An enrolled course has its own detail endpoint. */ }
+      const c=hit?.card, course=hit ? hit.type==='CourseCard' : input.course;
       const accessible=x=>x && !x.del && !x.seedDel && !x.isLocked &&
         (x.deckId==null || String(x.deckId)===String(deck)) && (!x.language || x.language==='ja');
-      if (!valid() || !accessible(c) || hit.isLocked || (!course && hit.type!=='CustomCard') ||
-          (course && !c.isSample && user?.isFreeTrial)) return reply(unavailable);
+      if (!valid() || (hit && (!accessible(c) || hit.isLocked)) ||
+          (input.course && !course) || (!course && hit?.type!=='CustomCard') ||
+          (course && !c?.isSample && user?.isFreeTrial)) return reply(unavailable);
 
       // Exclude translations, notes, stories and media from the parser.
       const discard=['audio','video','images','svg','story','components','mnemonics','notes',
         'sentenceTranslation','literalTranslation','definitions','variants','charImage','fontImage','extraInfo'];
       const detail=course ? await api.CardMgr_getCourseCard({id,x:true,discard}) : await api.CardMgr_get({id});
       if (!valid() || !accessible(detail) || String(detail.id ?? detail.cardId)!==String(id) ||
-          (course && !(detail.isLocked===false || detail.isLocked===0 || c.isSample))) return reply(unavailable);
+          (course && !(detail.isLocked===false || detail.isLocked===0 || c?.isSample))) return reply(unavailable);
       function clean(raw) {
         if (typeof raw!=='string') return '';
         const tpl=document.createElement('template');
@@ -713,7 +719,7 @@
         const value=clean(raw);
         if (/[\p{Unified_Ideograph}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(value)) set.add(value);
       }
-      collect(targets,detail.targetWord || detail.char || c.targetWord);
+      collect(targets,detail.targetWord || detail.char || c?.targetWord);
       collect(sentences,detail.sentence);
       if (!course && detail.fields) {
         let template=detail.cardType;
@@ -733,12 +739,14 @@
       if (!valid()) return reply(unavailable);
       const {words,add,parse,individuals,resolve}=trackingWords();
       const relations=JSON.parse(input.relations || '[]');
+      // Kanji Academy cards use char. Do not select a related compound in its place.
+      const kanjiCard=course && detail.char && !detail.targetWord;
       // Keep the exact reading and part of speech when Migaku recorded a target.
       for (const [term,reading,pos,target] of relations) {
-        if (target) add(term,reading,pos,{target:true});
+        if (target && !kanjiCard) add(term,reading,pos,{target:true});
       }
       if (!words.length && targets.size) await parse(api,[...targets],false,true);
-      if (!sentences.size && !targets.size && !relations.length) collect(sentences,detail.primaryField || c.primary);
+      if (!sentences.size && !targets.size && !relations.length) collect(sentences,detail.primaryField || c?.primary || detail.title);
       await parse(api,[...sentences].slice(0,14));
       for (const [term,reading,pos,target] of relations) {
         if (!target && (reading || !words.some(w=>w.dictForm===term))) add(term,reading,pos);
@@ -761,29 +769,41 @@
       const lang = channel.dataset.lang;
       const user = document.getElementById('app').__vue_app__.config?.globalProperties?.$pinia?._s?.get('user');
       const one = channel.dataset.cardId;
-      if (one && channel.dataset.course === 'yes') {
-        // A course row in Search can lack a lesson. Use the same deck summary
-        // as Course Details, matching the exact ID even outside the loaded page.
-        const deck = Number(channel.dataset.deck);
+      // Course summaries contain the titles, lesson mapping and lock state
+      // missing from many SearchResultCard rows. Read once per reviewed deck.
+      const decks=one ? (channel.dataset.course==='yes' ? [channel.dataset.deck] : []) :
+        JSON.parse(channel.dataset.decks || '[]');
+      for (const value of decks) {
+        const deck=Number(value);
+        if (!Number.isSafeInteger(deck) || !deck || channel.dataset.stop) continue;
         try {
-          const items = await api.DeckMgr_getCourseItemsSummary({id:deck});
-          let lesson, locked;
+          const items=await api.DeckMgr_getCourseItemsSummary({id:deck});
+          if (channel.dataset.stop) return;
+          const rows=[], lockedLessons=new Set();
+          let lesson;
           for (const row of items || []) {
             if (row.isLesson || row.lesson) {
-              lesson = row.lesson?.id ?? row.id;
-              locked = row.isLocked || row.lesson?.isLocked;
+              lesson=row.lesson?.id ?? row.id;
+              if (row.isLocked || row.lesson?.isLocked) lockedLessons.add(String(lesson));
               continue;
             }
-            const c = row.card;
-            if (String(c?.id ?? c?.cardId) !== one || (c.deckId != null && Number(c.deckId) !== deck)) continue;
-            const related = c.relatedLessonId || c.lessonId || row.lessonIdForCard || lesson;
-            if (row.isLocked || c.isLocked || (related === lesson && locked) || c.del || c.seedDel)
-              return send([[one,true,null,null,deck]]);
-            if (related && (c.isLocked === false || c.isLocked === 0 || c.isSample || user?.isFreeTrial === false)) {
-              return send([[one,true,[c.title,c.subtitle].filter(x=>typeof x==='string'),related,deck]]);
+            const c=row.card;
+            if (!c || (c.deckId!=null && Number(c.deckId)!==deck)) continue;
+            const id=String(c.id ?? c.cardId);
+            if (one && id!==one) continue;
+            const related=c.relatedLessonId || c.lessonId || row.lessonIdForCard || lesson;
+            if (row.isLocked || c.isLocked || c.del || c.seedDel || lockedLessons.has(String(related)) ||
+                (user?.isFreeTrial && !c.isSample)) {
+              rows.push([id,true,null,null,deck]);
+            } else if (c.isLocked===false || c.isLocked===0 || c.isSample || user?.isFreeTrial===false) {
+              rows.push([id,true,[c.title,c.subtitle].filter(x=>typeof x==='string'),related,deck]);
             }
           }
-        } catch { /* Older builds may only support exact card searches. */ }
+          if (rows.length) {
+            send(rows);
+            if (one) return;
+          }
+        } catch { /* Search and exact card lookup remain available. */ }
       }
       const limit = 500;
       for (let offset = 0; offset < 100000 && !channel.dataset.stop; offset += limit) {
@@ -802,10 +822,12 @@
           // is not sufficient to open a non-sample course item.
           const allowed = c.isSample || (!user?.isFreeTrial &&
             (c.isLocked === false || c.isLocked === 0 || (user?.isFreeTrial === false && user.subscriptionTierInitialized !== false)));
-          if (hit.isLocked || c.isLocked || (course && !allowed)) {
+          if (hit.isLocked || c.isLocked || c.del || c.seedDel || (course && user?.isFreeTrial && !c.isSample)) {
             rows.push([cid,course,null,null,c.deckId]);
             continue;
           }
+          // An uninitialized account or missing flag is not an explicit lock.
+          if (course && !allowed) continue;
           const values = [c.targetWord, c.primary, c.secondary].filter(v => typeof v === 'string').map(v => v.slice(0,500));
           rows.push([cid,course,values,c.relatedLessonId || c.lessonId,c.deckId]);
         }
@@ -871,15 +893,34 @@
       .yes,.easy{color:#60e1c0}.no,.hard{color:#ff879d}.medium{color:#ffbf65}.neutral{color:#b9bfd7}
       #empty{padding:25px;text-align:center} [hidden]{display:none!important}
       footer{padding:13px 22px}#count{margin-right:auto}
+      #more-filters{display:none}
+      #advanced{display:contents}
       @media(max-width:680px){
-        header,.filters,footer{padding-inline:12px}
-        header{padding-top:10px}h2{font-size:18px}
-        #launch{bottom:calc(120px + env(safe-area-inset-bottom,0px));right:12px}button,select,input{padding:6px 9px}
-        .card-actions{flex-wrap:wrap}.card-actions .open-card{flex:1 1 76px}
-        .card-actions .track-word{padding:6px 8px;min-height:36px}
-        .filters,.row{gap:7px}td,th{padding:8px}td:first-child,th:first-child{padding-left:12px}
-        td:first-child{min-width:158px;max-width:196px}td .open-card{font-size:14px}
-        input[type=number]{width:59px}footer{padding-block:9px}
+        dialog{width:98vw;max-width:98vw;height:96dvh;max-height:96dvh;border-radius:16px}
+        header,.filters,footer{padding:6px 10px;gap:6px}
+        header{padding-bottom:0}h2{font-size:17px}
+        #launch{bottom:calc(120px + env(safe-area-inset-bottom,0px));right:12px}
+        button,select,input{padding:5px 8px;min-height:36px}
+        #search,#deck{width:0;min-width:0;font-size:16px}
+        #search{flex:1.55}#deck{flex:1}
+        #more-filters{display:block;color:#a6f5e1}
+        #more-filters[aria-expanded=true],#more-filters.active{background:#1b444a;border-color:#469f91}
+        #more-filters[aria-expanded=false]+#advanced,#guide{display:none}
+        #advanced{display:flex;flex-wrap:wrap;gap:6px;grid-column:1/-1;padding-block:3px}
+        #modes{display:grid;grid-template-columns:repeat(4,auto)}
+        #modes>button{padding-inline:2px;white-space:nowrap;font-size:13px}
+        input[type=number]{font-size:16px;width:58px}
+        input[type=checkbox]{min-height:0}
+        .row{gap:5px}
+        .card-actions .track-word{padding:5px 8px;min-height:38px}
+        td,th{padding:3px 6px}
+        td:first-child,th:first-child{padding-left:10px}
+        td:first-child{min-width:150px;max-width:clamp(150px,45vw,220px)}
+        td .open-card{font-size:15px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;
+          -webkit-box-orient:vertical;overflow:hidden;padding:0}
+        td small{font-size:12px;line-height:1.25;margin-top:0}
+        footer{padding-block:5px}
+        #count{font-size:12px}
       }
     </style>
     <button id="launch" type="button" aria-haspopup="dialog">
@@ -890,17 +931,20 @@
       <header><h2 id="heading">Card stats</h2><button id="refresh">Refresh</button><button id="close" aria-label="Close">×</button></header>
       <div class="filters">
         <div class="row">
-          <input type="search" id="search" autofocus placeholder="Search words, readings or card ID" aria-label="Search reviewed cards">
+          <input type="search" id="search" placeholder="Search cards" aria-label="Search reviewed cards">
           <select id="deck" aria-label="Deck"><option value="">All decks</option></select>
         </div>
         <div class="row" id="modes">
           <button data-mode="all" aria-pressed="true">All reviewed</button>
           <button data-mode="hard" aria-pressed="false">Hard</button>
           <button data-mode="leech" aria-pressed="false">Leeches</button>
+          <button type="button" id="more-filters" aria-controls="advanced" aria-expanded="false">Filters</button>
+          <div id="advanced">
           <label>Min fails <input id="fails" type="number" min="0" value="0"></label>
           <label>Min reviews <input id="reviews" type="number" min="1" value="1"></label>
           <label>Max pass % <input id="max" type="number" min="0" max="100" value="100"></label>
           <label><input id="suspended" type="checkbox"> Include suspended</label>
+          </div>
         </div>
         <p id="guide"></p><p id="notice" role="status" hidden></p>
       </div>
@@ -943,6 +987,8 @@
   }
   function mergeTitle(item, [id, course, values, lesson, deck]) {
     if (item.id !== id || (deck != null && item.meta.deck !== String(deck))) return;
+    if (item.meta.available===false && values) return;
+    if (course && values && item.meta.available && item.meta.lesson && !lesson) return;
     item.meta.course = course;
     item.meta.available = !!values;
     if (!values) {
@@ -959,6 +1005,7 @@
     if (!session.lang || !session.items.length) return;
     const channel = session.channel = document.createElement('script');
     channel.dataset.lang = session.lang;
+    channel.dataset.decks=JSON.stringify([...new Set(session.items.filter(r=>r.meta.course).map(r=>r.meta.deck))]);
     const byId = new Map(session.items.map(item => [item.id, item]));
     channel.addEventListener('mgk-titles', event => {
       if (session !== active) return;
@@ -999,7 +1046,7 @@
       if (tracking===picker) tracking=null;
     },{once:true});
     picker.dialog.showModal();
-    const data={id:Number(item.id),deck:Number(item.meta.deck),path:session.path,relations:item.meta.relations};
+    const data={id:Number(item.id),deck:Number(item.meta.deck),path:session.path,course:item.meta.course,relations:item.meta.relations};
     const request=extra=>wordRequest(collectionWords,{...data,...extra},controller.signal);
     request({}).then(result=>{
       if (!valid()) { picker.dialog.close(); return; }
@@ -1018,10 +1065,13 @@
     clearTimeout(renderTimer);
     const session = active;
     if (!dialog.open || !session?.collection) return;
+    find('tbody').inert=false;
     const q = normalize(find('#search').value.trim());
     const deck = find('#deck').value, suspended = find('#suspended').checked;
     const minFails = numberInput('#fails', mode === 'leech' ? leechLimit : 0);
     const minReviews = numberInput('#reviews', 1), maxPct = numberInput('#max', 100);
+    find('#more-filters').classList.toggle('active',minFails!==(mode==='leech'?8:0) ||
+      minReviews!==1 || maxPct!==100 || suspended);
     find('#guide').textContent = (mode === 'hard' ? 'Under 70% on the last 10 attempts, with at least 5 attempts. ' :
       mode === 'leech' ? 'Leeches have at least ' + minFails + ' lifetime failures. Change Min fails to adjust. ' : '') +
       (session.lang==='ja' ? 'Select Track to choose a word, or the title to open the card.' :
@@ -1062,7 +1112,7 @@
       const actions=document.createElement('div');
       actions.className='card-actions';
       actions.append(name);
-      if (session.lang==='ja' && r.meta.available!==false && (!r.meta.course || r.meta.available)) {
+      if (session.lang==='ja' && r.meta.available!==false) {
         const track=document.createElement('button');
         track.type='button';
         track.className='track-word';
@@ -1162,7 +1212,7 @@
     if (!dialog.open) {
       find('#search').autofocus = false;
       dialog.showModal();
-      find('#search').autofocus = true;
+      find('#search').autofocus = !matchMedia('(max-width:680px)').matches;
     }
     renderResults();
     notice(error);
@@ -1284,7 +1334,12 @@
   }
   async function openFinder() {
     closeFinder();
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) {
+      const narrow=matchMedia('(max-width:680px)').matches;
+      find('#search').autofocus=!narrow;
+      find('#search').placeholder=narrow?'Search cards':'Search words, readings or card ID';
+      dialog.showModal();
+    }
     const session = active = {collection:true, lang:selectedLanguage(), path:location.pathname};
     renderResults();
     await load(session);
@@ -1303,6 +1358,8 @@
     }
     renderResults();
   }
+  const more=find('#more-filters');
+  more.onclick=()=>more.setAttribute('aria-expanded',String(more.getAttribute('aria-expanded')!=='true'));
   find('#launch').onclick = find('#refresh').onclick = openFinder;
   find('#close').onclick = () => dialog.close();
   dialog.addEventListener('close', () => { if (!dialog.open && !visit) closeFinder(); });
@@ -1317,6 +1374,8 @@
     changePage(0);
   };
   find('.filters').addEventListener('input', () => {
+    // Prevent taps on the previous results while the new query is pending.
+    find('tbody').inert=true;
     if (mode === 'leech') leechLimit = numberInput('#fails', leechLimit);
     offset = 0;
     find('.list').scrollTop = 0;
