@@ -1,0 +1,731 @@
+// Migaku local player · popup shortcuts. Run as a DevTools Snippet in the player.
+// Adapted from MigakuPopupExtended by sguadalupe, GPL-3.0.
+// On clicking 漢, fetch individual kanji from KanjiAPI. No account or extension APIs.
+(() => {
+  'use strict';
+  if (location.protocol !== 'chrome-extension:' || location.hostname !== 'dmeppfcidcpcocleneopiblmpnbokhep' ||
+      location.pathname !== '/pages/player/index.html') return;
+  if (document.documentElement.hasAttribute('data-mpkt-player')) return;
+  document.documentElement.setAttribute('data-mpkt-player','1');
+  const VIEW_PATH = /^\/collection\/word-cards\/?$/;
+  const POPUP_SELECTOR = ".PopupDictContainer .UiPopupDict";
+  const ENTRY_SELECTOR = ".UiDictEntry";
+  const NAV_LIST_SELECTOR = ".UiDictMedia__nav__list";
+  const PANEL_SELECTOR = '.UiDictMedia [role="tabpanel"]';
+  const KANJI_REGEX = new RegExp("\\p{Unified_Ideograph}", "gu");
+  const INJECTED_TAB_CLASS = "MPKT__tabButton";
+  const INJECTED_PANEL_CLASS = "MPKT__panel";
+  const HIDDEN_DISPLAY_ATTR = "data-mpkt-previous-display";
+  const memoryCache = new Map();
+  const popupStates = new WeakMap();
+  const nativeTabListeners = new WeakSet();
+  const styledRoots = new WeakSet();
+  const observedRoots = new Map();
+  let scanTimer;
+  function lookupParams(url) {
+    if (url.origin !== 'https://study.migaku.com' || !VIEW_PATH.test(url.pathname)) return null;
+    const dictForm = url.searchParams.get('dictForm') || '';
+    const secondary = url.searchParams.get('secondary') || '';
+    const language = url.searchParams.get('language') || 'ja';
+    if (language !== 'ja' || !dictForm.trim() || dictForm.length > 128 || secondary.length > 128) return null;
+    return {dictForm,secondary,language};
+  }
+  function normalizeApiResponse(character, data) {
+    return {
+      character,
+      meanings: (data.meanings ?? []).filter(Boolean),
+      kunReadings: (data.kun_readings ?? []).filter(Boolean),
+      onReadings: (data.on_readings ?? []).filter(Boolean),
+      strokeCount: data.stroke_count ?? null,
+      grade: data.grade ?? null,
+      jlpt: data.jlpt ?? null,
+      heisigKeyword: data.heisig_en ?? null
+    };
+  }
+
+  async function fetchKanjiRows(chars) {
+    return Promise.all(chars.map(async character => {
+      if (memoryCache.has(character)) return memoryCache.get(character);
+      try {
+        const response = await fetch('https://kanjiapi.dev/v1/kanji/' + encodeURIComponent(character), {
+          credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(6000)
+        });
+        if (response.ok) {
+          const data = await response.json();
+          if (data.kanji === character) {
+            const info = normalizeApiResponse(character,data);
+            memoryCache.set(character,info);
+            return info;
+          }
+        }
+      } catch { /* Jisho and the Study link remain available. */ }
+      return {character,unavailable:true};
+    }));
+  }
+  function cleanText(value) {
+    return (value ?? "").replace(/\u200b/g, "").trim();
+  }
+  function getTargetWord(entry) {
+    const term = entry.querySelector(".UiDictEntry__header [data-mgk-term]")?.getAttribute("data-mgk-term");
+    if (cleanText(term)) return cleanText(term);
+    const surfaceText = Array.from(entry.querySelectorAll(".UiDictEntry__header__title .migaku-surface")).map((node) => cleanText(node.textContent)).join("");
+    if (cleanText(surfaceText)) return cleanText(surfaceText);
+    const footerWord = entry.querySelector(".UiPopupDict__footer__singleWord")?.textContent;
+    if (cleanText(footerWord)) return cleanText(footerWord);
+    const headerTitle = entry.querySelector(".UiDictEntry__header__title")?.textContent;
+    return cleanText(headerTitle);
+  }
+  function extractUniqueKanji(text) {
+    const seen = new Set();
+    const result = [];
+    for (const match of text.matchAll(KANJI_REGEX)) {
+      const character = match[0];
+      if (seen.has(character)) continue;
+      seen.add(character);
+      result.push(character);
+    }
+    return result;
+  }
+  function createElement(tagName, className, textContent) {
+    const element = document.createElement(tagName);
+    if (className) element.className = className;
+    if (textContent !== void 0) element.textContent = textContent;
+    return element;
+  }
+  // Observe newly added subtrees. A periodic check covers shadow roots attached
+  // to elements that were already present when their parent was observed.
+  function discoverRoots(node, deep = false) {
+    const visit = element => {
+      const root = element.shadowRoot;
+      if (!root || (!deep && observedRoots.has(root))) return;
+      observeRoot(root);
+      discoverRoots(root, deep);
+    };
+    if (node instanceof Element) visit(node);
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT);
+    while (walker.nextNode()) visit(walker.currentNode);
+  }
+  function pruneRoots() {
+    for (const [root, observer] of observedRoots) {
+      if (root === document || root.host.isConnected) continue;
+      observer.disconnect();
+      observedRoots.delete(root);
+    }
+  }
+  function discoverAll() {
+    if (document.hidden) return;
+    pruneRoots();
+    discoverRoots(document, true);
+    scheduleScan();
+  }
+  function queryAllAcrossRoots(selector, roots) {
+    const seen = new Set();
+    const result = [];
+    for (const root of roots) {
+      for (const element of Array.from(root.querySelectorAll(selector))) {
+        if (seen.has(element)) continue;
+        seen.add(element);
+        result.push(element);
+      }
+    }
+    return result;
+  }
+  function observeRoot(root) {
+    if (observedRoots.has(root)) return;
+    const observer = new MutationObserver(records => {
+      let changed = false, removed = false;
+      for (const record of records) {
+        if (record.removedNodes.length) removed = true;
+        if (record.target instanceof Element && record.target.closest(".PopupDictContainer")) changed = true;
+        for (const node of record.addedNodes) {
+          if (!(node instanceof Element) || !node.isConnected) continue;
+          discoverRoots(node);
+          if (!changed && (node.matches(".PopupDictContainer") || node.querySelector(".PopupDictContainer"))) changed = true;
+        }
+      }
+      if (removed && observedRoots.size > 1) pruneRoots();
+      if (changed) scheduleScan();
+    });
+    observedRoots.set(root, observer);
+    observer.observe(root, {childList:true, subtree:true, attributes:true, attributeFilter:["data-mgk-term","data-mgk-secondary","aria-label","aria-selected","aria-disabled"]});
+    scheduleScan();
+  }
+  function injectStyles(root) {
+    if (styledRoots.has(root)) return;
+    styledRoots.add(root);
+    const style = document.createElement("style");
+    style.textContent = `
+    .MPKT__navItem { list-style:none; flex-shrink:0; }
+    .MPKT__shortcuts {
+      display:grid; grid-template-columns:minmax(0, .8fr) minmax(0, 1.8fr);
+      gap:7px; padding:9px 12px; box-sizing:border-box; width:100%;
+      flex:none; border-bottom:1px solid rgba(133,124,186,.19);
+    }
+    .MPKT__shortcuts button {
+      display:flex; align-items:center; justify-content:center;
+      padding:7px 5px; margin:0; min-height:36px; box-sizing:border-box; border-radius:11px;
+      border:1px solid rgba(142,129,231,.45); background:rgba(143,124,234,.13);
+      font:600 13px/1.3 system-ui,sans-serif; text-align:center; text-transform:none;
+      color:var(--foreground,inherit); white-space:normal; cursor:pointer; touch-action:manipulation;
+    }
+    .MPKT__shortcuts .MPKT__quickAI { background:rgba(33,186,159,.10); border-color:rgba(33,186,159,.36); }
+    .MPKT__shortcuts button:disabled { opacity:.48; cursor:default; }
+    .MPKT__shortcuts button[aria-pressed="true"],.MPKT__shortcuts button:hover:enabled {
+      background:#6151be; border-color:#7666d2; color:white;
+    }
+    .MPKT__shortcuts button:focus-visible { outline:2px solid #9687ec; outline-offset:1px; }
+    .${INJECTED_TAB_CLASS}[aria-selected="true"] {
+      background: var(--accent-1, rgba(124, 58, 237, 0.14));
+      color: var(--foreground-accent-1, currentColor);
+    }
+
+    .MPKT__icon {
+      align-items: center;
+      display: inline-flex;
+      font-family: var(--font-japanese, "Yu Gothic", "Meiryo", sans-serif);
+      font-size: 17px;
+      font-weight: 700;
+      height: 24px;
+      justify-content: center;
+      line-height: 1;
+      width: 24px;
+    }
+
+    .${INJECTED_PANEL_CLASS} {
+      box-sizing: border-box;
+      color: var(--foreground, currentColor);
+      font-family: inherit;
+      height: 100%;
+      max-height: 100%;
+      overflow: auto;
+      padding: 12px 14px 14px;
+    }
+
+    .MPKT__notesLink { color:inherit; display:inline-block; padding:6px; font-size:13px; }
+    .MPKT__list {
+      display: grid;
+      gap: 8px;
+    }
+
+    .MPKT__row {
+      display: grid;
+      gap: 10px;
+      grid-template-columns: 48px minmax(0, 1fr);
+    }
+
+    .MPKT__character {
+      align-self: start;
+      color: inherit;
+      font-family: var(--font-japanese, "Yu Gothic", "Meiryo", sans-serif);
+      font-size: 32px;
+      font-weight: 700;
+      line-height: 1;
+      margin: 0;
+      margin-top: 8px;
+      text-align: center;
+      text-decoration: none;
+    }
+
+    .MPKT__character:hover {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    .MPKT__content {
+      min-width: 0;
+    }
+
+    .MPKT__meanings {
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.35;
+      margin: 0 0 6px;
+    }
+
+    .MPKT__readings {
+      display: grid;
+      gap: 3px;
+      margin: 8px 0;
+    }
+
+    .MPKT__readingLabel {
+      font-weight: 700;
+      opacity: 0.8;
+    }
+
+    .MPKT__chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .MPKT__statusLabel { max-width: 100%; }
+    .MPKT__row + .MPKT__row { border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); padding-top: 12px; }
+    .MPKT__source {
+      display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 650;
+      line-height: 1.6; margin-bottom: 4px; opacity: .8;
+    }
+    .MPKT__source::before { content:''; width: 6px; height: 6px; border-radius: 100%; background: #9396b1; }
+    .MPKT__source.-academy { opacity: 1; }
+    .MPKT__source.-academy::before { background: #00c7a4; }
+    .MPKT__story {
+      background: rgba(0,199,164,.085); border-inline-start: 2px solid #00c7a4;
+      border-radius: 2px 9px 9px 2px; padding: 8px 10px; white-space: pre-line;
+      font-size: 13px; font-weight: 450; line-height: 1.5; overflow-wrap: anywhere; margin: 7px 0;
+    }
+    .MPKT__parts { display:flex; flex-wrap:wrap; gap:4px; margin:6px 0; }
+    .MPKT__part { font: inherit; font-size:12px; background:rgba(132,136,182,.16);
+      padding:3px 7px; border-radius:7px; line-height:1.45; overflow-wrap:anywhere; }
+    .MPKT__hint { opacity:.78; font-size:11px; line-height:1.5; margin:10px 0 0; }
+    .MPKT__hint a { color:inherit; text-decoration:underline; }
+    .MPKT__meaning { font-size:13px; line-height:1.45; margin:0 0 5px; }
+    .MPKT__readings p { margin:0; font-size:12px; line-height:1.5; }
+  `;
+    if (root instanceof Document) {
+      root.documentElement.appendChild(style);
+    } else {
+      root.appendChild(style);
+    }
+  }
+  function ensurePopupState(popup) {
+    const existing = popupStates.get(popup);
+    if (existing) return existing;
+    const stableId = popup.getAttribute("data-popup-id") ?? popup.id.trim();
+    const randomId = typeof crypto.randomUUID === "function" ? crypto.randomUUID() : String(Date.now());
+    const popupId = stableId || randomId;
+    const state = { id: popupId, active: false, renderToken: 0 };
+    popupStates.set(popup, state);
+    return state;
+  }
+  function getPanel(entry) {
+    const panel = entry.querySelector(PANEL_SELECTOR);
+    return panel instanceof HTMLElement ? panel : null;
+  }
+  function hideNativePanelChildren(panel) {
+    for (const child of Array.from(panel.children)) {
+      if (child.classList.contains(INJECTED_PANEL_CLASS)) continue;
+      const element = child;
+      if (!element.hasAttribute(HIDDEN_DISPLAY_ATTR)) {
+        element.setAttribute(HIDDEN_DISPLAY_ATTR, element.style.display);
+      }
+      element.style.display = "none";
+    }
+  }
+  function restoreNativePanelChildren(panel) {
+    for (const child of Array.from(panel.children)) {
+      if (child.classList.contains(INJECTED_PANEL_CLASS)) continue;
+      const element = child;
+      if (!element.hasAttribute(HIDDEN_DISPLAY_ATTR)) continue;
+      element.style.display = element.getAttribute(HIDDEN_DISPLAY_ATTR) ?? "";
+      element.removeAttribute(HIDDEN_DISPLAY_ATTR);
+    }
+  }
+  function getInjectedPanel(panel) {
+    const existing = panel.querySelector(`:scope > .${INJECTED_PANEL_CLASS}`);
+    if (existing instanceof HTMLElement) return existing;
+    const injectedPanel = createElement("div", INJECTED_PANEL_CLASS);
+    injectedPanel.hidden = true;
+    panel.appendChild(injectedPanel);
+    return injectedPanel;
+  }
+  function deactivateKanjiTab(entry) {
+    const state = ensurePopupState(entry);
+    if (!state.active) return;
+    state.active = false;
+    state.renderToken += 1;
+    const button = entry.querySelector(`.${INJECTED_TAB_CLASS}`);
+    button?.setAttribute("aria-selected", "false");
+    const panel = getPanel(entry);
+    if (!panel) return;
+    const injectedPanel = panel.querySelector(`:scope > .${INJECTED_PANEL_CLASS}`);
+    if (injectedPanel instanceof HTMLElement) injectedPanel.hidden = true;
+    restoreNativePanelChildren(panel);
+  }
+  function bindNativeTabListeners(entry) {
+    const nativeButtons = entry.querySelectorAll(`button[role="tab"]:not(.${INJECTED_TAB_CLASS})`);
+    for (const button of Array.from(nativeButtons)) {
+      if (nativeTabListeners.has(button)) continue;
+      nativeTabListeners.add(button);
+      button.addEventListener("click", () => deactivateKanjiTab(entry));
+    }
+  }
+  function isNativeTabActive(button) {
+    if (button.getAttribute("aria-selected") === "true") return true;
+    if (button.classList.contains("-active") || button.classList.contains("-selected")) return true;
+    const tabRoot = button.closest(".DictMediaTab, .UiDictMedia__nav__item");
+    return Boolean(tabRoot?.classList.contains("-active") || tabRoot?.classList.contains("-selected"));
+  }
+  function forceNativeTabInactive(button) {
+    button.setAttribute("aria-selected", "false");
+    button.classList.remove("-active", "-selected", "active", "selected", "is-active", "is-selected");
+    button.removeAttribute("data-active");
+    button.removeAttribute("data-selected");
+    const tabRoot = button.closest(".DictMediaTab, .UiDictMedia__nav__item");
+    tabRoot?.classList.remove("-active", "-selected", "active", "selected", "is-active", "is-selected");
+    tabRoot?.removeAttribute("data-active");
+    tabRoot?.removeAttribute("data-selected");
+  }
+  function collectAncestorElements(element) {
+    const ancestors = [];
+    let node = element;
+    while (node) {
+      if (node instanceof HTMLElement) ancestors.push(node);
+      if (node.parentNode) {
+        node = node.parentNode;
+        continue;
+      }
+      node = node instanceof ShadowRoot ? node.host : null;
+    }
+    return ancestors;
+  }
+  function isScrollableElement(element) {
+    return element.scrollTop !== 0 || element.scrollLeft !== 0 || element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth;
+  }
+  function captureScrollState(scope) {
+    const elementSet = new Set();
+    for (const element of collectAncestorElements(scope)) elementSet.add(element);
+    for (const element of Array.from(scope.querySelectorAll("*"))) {
+      if (element instanceof HTMLElement) elementSet.add(element);
+    }
+    const elementSnapshots = Array.from(elementSet).filter(isScrollableElement).map((element) => ({
+      element,
+      scrollLeft: element.scrollLeft,
+      scrollTop: element.scrollTop
+    }));
+    const windowScrollX = window.scrollX;
+    const windowScrollY = window.scrollY;
+    return () => {
+      window.scrollTo(windowScrollX, windowScrollY);
+      for (const snapshot of elementSnapshots) {
+        if (!snapshot.element.isConnected) continue;
+        snapshot.element.scrollLeft = snapshot.scrollLeft;
+        snapshot.element.scrollTop = snapshot.scrollTop;
+      }
+    };
+  }
+  function restoreScrollAfterMigakuUpdate(restoreScroll) {
+    restoreScroll();
+    queueMicrotask(restoreScroll);
+    window.requestAnimationFrame(restoreScroll);
+    window.setTimeout(restoreScroll, 50);
+  }
+  function deactivateNativeTabsBeforeKanji(entry) {
+    const nativeButtons = Array.from(entry.querySelectorAll(`button[role="tab"]:not(.${INJECTED_TAB_CLASS})`));
+    const activeButtons = nativeButtons.filter(isNativeTabActive);
+    for (const button of activeButtons) {
+      if (button instanceof HTMLElement) button.click();
+    }
+    for (const button of nativeButtons) {
+      forceNativeTabInactive(button);
+    }
+  }
+  function renderLoading(panel, word) {
+    panel.replaceChildren();
+    panel.hidden = false;
+    panel.appendChild(createElement("p", "UiCheckbox__labelText", `Loading kanji for ${word}...`));
+  }
+  function renderEmpty(panel, message) {
+    panel.replaceChildren();
+    panel.hidden = false;
+    panel.appendChild(createElement("p", "UiCheckbox__labelText", message));
+  }
+  function createStatusLabel(leadingText, bodyText, title) {
+    const label = createElement("div", "UiStatusLabel -accent-1 MPKT__statusLabel");
+    const leadingContainer = createElement("div", "UiStatusLabel__leadingContainer");
+    const leading = createElement(
+      "span",
+      "UiTypo UiTypo__smallCaption -emphasis -mgk-force-font-desktop",
+      leadingText
+    );
+    const bodyContainer = createElement("div", "UiStatusLabel__bodyContainer");
+    const body = createElement("span", "UiTypo UiTypo__smallCaption -mgk-force-font-desktop", bodyText);
+    label.title = title;
+    leadingContainer.appendChild(leading);
+    bodyContainer.append(body, document.createComment(""));
+    label.append(leadingContainer, bodyContainer);
+    return label;
+  }
+  function createJishoKanjiUrl(character) {
+    return `https://jisho.org/search/${encodeURIComponent(`${character} #kanji`)}`;
+  }
+  function renderRows(panel, rows) {
+    panel.replaceChildren();
+    panel.hidden = false;
+    const list = createElement("div", "MPKT__list");
+    panel.append(list);
+    for (const row of rows) {
+      const rowElement = createElement("section", "MPKT__row");
+      const character = createElement("a", "MPKT__character", row.character);
+      const content = createElement("div", "MPKT__content");
+      const source = createElement("div", "MPKT__source" + (row.academy ? " -academy" : ""),
+        row.academy ? "Kanji Academy" : "KanjiAPI");
+      const heading = row.academy ? row.keyword || row.meaning : row.meanings?.slice(0, 5).join(", ");
+      const meanings = createElement("p", "UiCheckbox__labelText MPKT__meanings",
+        heading || (row.unavailable ? "No result. Open the character on Jisho or try again." : row.academy ? "" : "No meanings found"));
+      const readings = createElement("div", "MPKT__readings");
+      const chips = createElement("div", "MPKT__chips");
+      character.href = createJishoKanjiUrl(row.character);
+      character.target = "_blank";
+      character.rel = "noopener noreferrer";
+      character.title = `Open ${row.character} on Jisho`;
+      if (row.onReadings?.length > 0) {
+        readings.appendChild(createReadingLine("On", row.onReadings.join("・")));
+      }
+      if (row.kunReadings?.length > 0) {
+        readings.appendChild(createReadingLine("Kun", row.kunReadings.join("・")));
+      }
+      if (row.strokeCount != null) {
+        chips.appendChild(createStatusLabel("Strokes", String(row.strokeCount), `${row.strokeCount} strokes`));
+      }
+      if (row.jlpt != null) {
+        chips.appendChild(createStatusLabel("JLPT", `N${row.jlpt}`, `JLPT N${row.jlpt}`));
+      }
+      if (row.grade != null) {
+        chips.appendChild(createStatusLabel("Grade", String(row.grade), `Grade ${row.grade}`));
+      }
+      content.append(source, meanings);
+      if (row.academy) {
+        if (row.keyword && row.meaning && row.keyword.toLowerCase() !== row.meaning.toLowerCase()) {
+          content.append(createElement("p", "MPKT__meaning", row.meaning));
+        }
+        if (row.components?.length) {
+          const parts = createElement("div", "MPKT__parts");
+          for (const component of row.components) parts.append(createElement("span", "MPKT__part", component));
+          content.append(parts);
+        }
+        content.append(createElement("p", "MPKT__story", row.story));
+      }
+      if (readings.children.length > 0) content.appendChild(readings);
+      if (chips.children.length > 0) content.appendChild(chips);
+      rowElement.append(character, content);
+      list.appendChild(rowElement);
+    }
+  }
+  function createReadingLine(label, value) {
+    const line = createElement("p", "");
+    const labelElement = createElement("span", "MPKT__readingLabel", `${label}: `);
+    const readingsElement = createElement("span", "UiTypo UiTypo__caption -gradient DyListItem__wordReading", value);
+    line.append(labelElement, readingsElement);
+    return line;
+  }
+  function popupParams(entry,word) {
+    for (const a of entry.querySelectorAll('a[href*="/collection/word-cards"]')) {
+      try {
+        const query = lookupParams(new URL(a.href));
+        if (query?.dictForm === word) return query;
+      } catch { /* No usable link. */ }
+    }
+    const header = entry.querySelector('.UiDictEntry__header [data-mgk-term]');
+    const secondary = header?.getAttribute('data-mgk-secondary') || header?.getAttribute('data-mgk-reading') || '';
+    return {dictForm:word,secondary,language:'ja'};
+  }
+  async function showKanjiTab(entry) {
+    const state = ensurePopupState(entry);
+    const panel = getPanel(entry);
+    if (!panel) {
+      return;
+    }
+    const word = getTargetWord(entry);
+    const characters = extractUniqueKanji(word);
+    const restoreScroll = captureScrollState(entry);
+    deactivateNativeTabsBeforeKanji(entry);
+    restoreScrollAfterMigakuUpdate(restoreScroll);
+    const renderToken = state.renderToken + 1;
+    state.active = true;
+    state.word = word;
+    state.renderToken = renderToken;
+    const tabButton = entry.querySelector(`.${INJECTED_TAB_CLASS}`);
+    tabButton?.setAttribute("aria-selected", "true");
+    hideNativePanelChildren(panel);
+    const injectedPanel = getInjectedPanel(panel);
+    restoreScrollAfterMigakuUpdate(restoreScroll);
+    if (!word) {
+      renderEmpty(injectedPanel, "No selected word found in this popup.");
+      return;
+    }
+    if (characters.length === 0) {
+      renderEmpty(injectedPanel, `${word} does not contain kanji.`);
+      return;
+    }
+    renderLoading(injectedPanel, word);
+    const params = popupParams(entry,word);
+    const rows = await fetchKanjiRows(characters);
+    if (state.renderToken !== renderToken || !entry.isConnected) return;
+    if (getTargetWord(entry) !== word) { deactivateKanjiTab(entry); return; }
+    if (rows.length === 0) {
+      renderEmpty(injectedPanel, `No kanji data found for ${word}.`);
+      return;
+    }
+    renderRows(injectedPanel, rows);
+    const link = createElement('a','MPKT__notesLink','Academy & my notes in Migaku ↗');
+    link.href = 'https://study.migaku.com/collection/word-cards?' + new URLSearchParams(params) + '#notes';
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    injectedPanel.prepend(link);
+  }
+  function createKanjiTab(entry) {
+    const state = ensurePopupState(entry);
+    const root = entry.getRootNode();
+    if (root instanceof Document || root instanceof ShadowRoot) injectStyles(root);
+    const navList = entry.querySelector(NAV_LIST_SELECTOR);
+    if (!(navList instanceof HTMLElement)) {
+      return null;
+    }
+    const existing = entry.querySelector(`.${INJECTED_TAB_CLASS}`);
+    if (existing instanceof HTMLElement) {
+      return existing;
+    }
+    const panel = getPanel(entry);
+    if (!panel) {
+      return null;
+    }
+    const item = createElement("li", "UiDictMedia__nav__item MPKT__navItem");
+    const wrapper = createElement("div", "DictMediaTab");
+    const button = createElement("button", `UiButton -flat -icon-only -icon-left DictMediaTab__button ${INJECTED_TAB_CLASS}`);
+    const iconContainer = createElement("div", "UiButton__icon");
+    const icon = createElement("span", "MPKT__icon", "漢");
+    const text = createElement("div", "UiButton__text");
+    button.type = "button";
+    button.title = "Explain kanji in this word";
+    button.setAttribute("aria-label", "Explain kanji in this word");
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-selected", "false");
+    button.setAttribute("aria-controls", panel.id || `mpkt-panel-${state.id}`);
+    if (!panel.id) panel.id = `mpkt-panel-${state.id}`;
+    button.addEventListener("click", (event) => {
+      // Only a user action can display course content inside a website.
+      if (!event.isTrusted) return;
+      event.preventDefault();
+      event.stopPropagation();
+      showKanjiTab(entry).catch((error) => {
+        const injectedPanel = panel ? getInjectedPanel(panel) : null;
+        if (injectedPanel) renderEmpty(injectedPanel, "Could not load kanji data.");
+      });
+    });
+    iconContainer.appendChild(icon);
+    button.append(iconContainer, text);
+    wrapper.appendChild(button);
+    item.appendChild(wrapper);
+    navList.appendChild(item);
+    return button;
+  }
+  // Keep the native tab list and its keyboard numbering unchanged.
+  function grammarButton(entry) {
+    const nav = entry.querySelector(NAV_LIST_SELECTOR);
+    if (!nav) return null;
+    return Array.from(nav.querySelectorAll('button,[role="tab"]')).find(btn => {
+      const label = [btn.getAttribute('aria-label'),btn.title,btn.dataset.tab,btn.textContent].join(' ');
+      if (!/gpt[-_ ]?grammar|sentence[-_ ]?breakdown|break down (?:the )?sentence|satzanalyse|文法解説|文の分解/i.test(label)) return false;
+      for (let n = btn; n && n !== nav; n = n.parentElement) {
+        if (n.hidden || n.style.display === 'none' || n.getAttribute('aria-hidden') === 'true') return false;
+      }
+      return true;
+    }) || null;
+  }
+  function showResult(entry) {
+    // Limit scrolling to the dictionary itself. Never scroll the video page.
+    const panel = getPanel(entry), popup = entry.closest('.UiPopupDict');
+    if (!panel?.isConnected || !popup) return;
+    for (let node = panel.parentElement; node && popup.contains(node); node = node.parentElement) {
+      if (node.scrollHeight <= node.clientHeight || !/auto|scroll/.test(getComputedStyle(node).overflowY)) continue;
+      const frame = node.getBoundingClientRect(), box = panel.getBoundingClientRect();
+      if (box.top > frame.bottom - Math.min(115,frame.height/3) || box.top < frame.top) {
+        node.scrollTop += box.top - frame.top - 10;
+      }
+    }
+  }
+  const observedMenus = new WeakSet();
+  function addShortcuts(entry) {
+    const tab = entry.querySelector('.' + INJECTED_TAB_CLASS);
+    if (!tab) return;
+    const nav = tab.closest(NAV_LIST_SELECTOR);
+    if (nav && !observedMenus.has(nav)) {
+      // Migaku can enable a tab by changing its display style in place.
+      new MutationObserver(scheduleScan).observe(nav, {
+        subtree:true, attributes:true, attributeFilter:['style','hidden','disabled','aria-hidden']
+      });
+      observedMenus.add(nav);
+    }
+    const header = entry.querySelector('.UiDictEntry__header');
+    let bar = entry.querySelector('.MPKT__shortcuts');
+    if (!bar) {
+      bar = createElement('div','MPKT__shortcuts');
+      bar.setAttribute('role','group');
+      bar.setAttribute('aria-label','Dictionary shortcuts');
+      const kanji = createElement('button','MPKT__quickKanji','漢  Kanji');
+      const ai = createElement('button','MPKT__quickAI','AI sentence breakdown');
+      kanji.type = ai.type = 'button';
+      bar.append(kanji,ai);
+      bar.addEventListener('click', event => {
+        if (!event.isTrusted) return;
+        const button = event.target.closest('button');
+        if (!button || button.disabled) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (button === kanji) {
+          showKanjiTab(entry).catch(() => {
+            const panel = getPanel(entry);
+            if (panel) renderEmpty(getInjectedPanel(panel),'Could not load kanji data.');
+          });
+        } else {
+          const native = grammarButton(entry);
+          if (!native || native.disabled || native.getAttribute('aria-disabled') === 'true') return;
+          deactivateKanjiTab(entry);
+          native.click();
+        }
+        const word = getTargetWord(entry);
+        setTimeout(() => {
+          if (entry.isConnected && word === getTargetWord(entry)) showResult(entry);
+        },100);
+      });
+    }
+    if (header) {
+      if (header.nextElementSibling !== bar) header.after(bar);
+    } else if (bar.parentElement !== entry) entry.prepend(bar);
+    const ai = bar.lastElementChild, native = grammarButton(entry);
+    ai.disabled = !native || native.disabled || native.getAttribute('aria-disabled') === 'true';
+    ai.title = ai.disabled ? 'Sentence breakdown is unavailable for this entry' : 'Open Migaku’s AI sentence breakdown';
+    const active = tab.getAttribute('aria-selected') === 'true';
+    bar.firstElementChild.setAttribute('aria-pressed',String(active));
+    ai.setAttribute('aria-pressed',String(!active && !!native && isNativeTabActive(native)));
+    for (const b of bar.children) b.setAttribute('aria-controls',tab.getAttribute('aria-controls'));
+  }
+  function scanPopups() {
+    const roots = observedRoots.keys();
+    const popups = queryAllAcrossRoots(POPUP_SELECTOR, roots);
+    for (const popup of popups) {
+      const entries = Array.from(popup.querySelectorAll(ENTRY_SELECTOR));
+      const targets = entries.length > 0 ? entries : [popup];
+      for (const target of targets) {
+        const current = popupStates.get(target);
+        if (current?.active && current.word !== getTargetWord(target)) deactivateKanjiTab(target);
+        createKanjiTab(target);
+        addShortcuts(target);
+        bindNativeTabListeners(target);
+      }
+    }
+  }
+  function scheduleScan() {
+    if (scanTimer !== void 0) return;
+    scanTimer = window.setTimeout(() => {
+      scanTimer = void 0;
+      scanPopups();
+    }, 100);
+  }
+  function start() {
+    if (!document.body) {
+      window.addEventListener("DOMContentLoaded", start, { once: true });
+      return;
+    }
+    observeRoot(document);
+    window.addEventListener("keydown", (event) => {
+      if (event.key === "Shift" && !event.repeat) {
+        discoverAll();
+      }
+    });
+    document.addEventListener("visibilitychange", discoverAll);
+    window.setInterval(discoverAll, 15000);
+    discoverAll();
+  }
+  start();
+})();

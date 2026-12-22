@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.3.0
+// @version      0.4.0
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
 // @author       sguadalupe
-// @description  Show Kanji Academy stories and personal notes for kanji and matching word cards, with KanjiAPI fallback.
+// @description  Kanji and AI shortcuts above the dictionary, Academy stories and personal kanji and word notes.
 // @license      GPL-3.0
 // @icon         https://study.migaku.com/favicon.ico
 // @match        http://*/*
@@ -895,7 +895,7 @@
       if (changed) scheduleScan();
     });
     observedRoots.set(root, observer);
-    observer.observe(root, {childList:true, subtree:true, attributes:true, attributeFilter:["data-mgk-term","data-mgk-secondary","aria-label"]});
+    observer.observe(root, {childList:true, subtree:true, attributes:true, attributeFilter:["data-mgk-term","data-mgk-secondary","aria-label","aria-selected","aria-disabled"]});
     scheduleScan();
   }
   function injectStyles(root) {
@@ -903,10 +903,25 @@
     styledRoots.add(root);
     const style = document.createElement("style");
     style.textContent = `
-    .UiDictMedia__nav__list:has(> .MPKT__navItem),
-    .UiDictMedia__nav__group__list:has(> .MPKT__priority) { display:flex; align-items:center; }
-    .MPKT__navItem { list-style:none; order:-3!important; flex-shrink:0; }
-    .MPKT__priority { order:-2!important; }
+    .MPKT__navItem { list-style:none; flex-shrink:0; }
+    .MPKT__shortcuts {
+      display:grid; grid-template-columns:minmax(0, .8fr) minmax(0, 1.8fr);
+      gap:7px; padding:9px 12px; box-sizing:border-box; width:100%;
+      flex:none; border-bottom:1px solid rgba(133,124,186,.19);
+    }
+    .MPKT__shortcuts button {
+      display:flex; align-items:center; justify-content:center;
+      padding:7px 5px; margin:0; min-height:36px; box-sizing:border-box; border-radius:11px;
+      border:1px solid rgba(142,129,231,.45); background:rgba(143,124,234,.13);
+      font:600 13px/1.3 system-ui,sans-serif; text-align:center; text-transform:none;
+      color:var(--foreground,inherit); white-space:normal; cursor:pointer; touch-action:manipulation;
+    }
+    .MPKT__shortcuts .MPKT__quickAI { background:rgba(33,186,159,.10); border-color:rgba(33,186,159,.36); }
+    .MPKT__shortcuts button:disabled { opacity:.48; cursor:default; }
+    .MPKT__shortcuts button[aria-pressed="true"],.MPKT__shortcuts button:hover:enabled {
+      background:#6151be; border-color:#7666d2; color:white;
+    }
+    .MPKT__shortcuts button:focus-visible { outline:2px solid #9687ec; outline-offset:1px; }
     .MPKT__edit {
       background:rgba(130,133,230,.12); border:1px solid #8889d982; border-radius:9px;
       color:inherit; font:600 12px/1.4 system-ui,sans-serif; padding:7px 10px; cursor:pointer;
@@ -1432,24 +1447,86 @@
     navList.appendChild(item);
     return button;
   }
-  // Put the existing grammar tab first within Migaku's AI group. Keep the
-  // original Vue elements and their click handlers, including in shadow roots.
-  function prioritize(entry) {
+  // Keep the native tab list and its keyboard numbering unchanged.
+  function grammarButton(entry) {
     const nav = entry.querySelector(NAV_LIST_SELECTOR);
-    if (!nav) return;
-    const items = Array.from(nav.querySelectorAll('button,[role="tab"]'));
-    const grammar = items.find(btn => {
+    if (!nav) return null;
+    return Array.from(nav.querySelectorAll('button,[role="tab"]')).find(btn => {
       const label = [btn.getAttribute('aria-label'),btn.title,btn.dataset.tab,btn.textContent].join(' ');
-      return /gpt[-_ ]?grammar|sentence[-_ ]?breakdown|break down (?:the )?sentence|satzanalyse|文法解説|文の分解/i.test(label);
-    });
-    const priority = new Set();
-    if (grammar) {
-      for (let n = grammar; n && n !== nav; n = n.parentElement) {
-        if (n.tagName === 'LI' || n.parentElement === nav) priority.add(n);
+      if (!/gpt[-_ ]?grammar|sentence[-_ ]?breakdown|break down (?:the )?sentence|satzanalyse|文法解説|文の分解/i.test(label)) return false;
+      for (let n = btn; n && n !== nav; n = n.parentElement) {
+        if (n.hidden || n.style.display === 'none' || n.getAttribute('aria-hidden') === 'true') return false;
+      }
+      return true;
+    }) || null;
+  }
+  function showResult(entry) {
+    // Limit scrolling to the dictionary itself. Never scroll the video page.
+    const panel = getPanel(entry), popup = entry.closest('.UiPopupDict');
+    if (!panel?.isConnected || !popup) return;
+    for (let node = panel.parentElement; node && popup.contains(node); node = node.parentElement) {
+      if (node.scrollHeight <= node.clientHeight || !/auto|scroll/.test(getComputedStyle(node).overflowY)) continue;
+      const frame = node.getBoundingClientRect(), box = panel.getBoundingClientRect();
+      if (box.top > frame.bottom - Math.min(115,frame.height/3) || box.top < frame.top) {
+        node.scrollTop += box.top - frame.top - 10;
       }
     }
-    for (const n of nav.querySelectorAll('.MPKT__priority')) if (!priority.has(n)) n.classList.remove('MPKT__priority');
-    priority.forEach(n => n.classList.add('MPKT__priority'));
+  }
+  const observedMenus = new WeakSet();
+  function addShortcuts(entry) {
+    const tab = entry.querySelector('.' + INJECTED_TAB_CLASS);
+    if (!tab) return;
+    const nav = tab.closest(NAV_LIST_SELECTOR);
+    if (nav && !observedMenus.has(nav)) {
+      // Migaku can enable a tab by changing its display style in place.
+      new MutationObserver(scheduleScan).observe(nav, {
+        subtree:true, attributes:true, attributeFilter:['style','hidden','disabled','aria-hidden']
+      });
+      observedMenus.add(nav);
+    }
+    const header = entry.querySelector('.UiDictEntry__header');
+    let bar = entry.querySelector('.MPKT__shortcuts');
+    if (!bar) {
+      bar = createElement('div','MPKT__shortcuts');
+      bar.setAttribute('role','group');
+      bar.setAttribute('aria-label','Dictionary shortcuts');
+      const kanji = createElement('button','MPKT__quickKanji','漢  Kanji');
+      const ai = createElement('button','MPKT__quickAI','AI sentence breakdown');
+      kanji.type = ai.type = 'button';
+      bar.append(kanji,ai);
+      bar.addEventListener('click', event => {
+        if (!event.isTrusted) return;
+        const button = event.target.closest('button');
+        if (!button || button.disabled) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (button === kanji) {
+          showKanjiTab(entry).catch(() => {
+            const panel = getPanel(entry);
+            if (panel) renderEmpty(getInjectedPanel(panel),'Could not load kanji data.');
+          });
+        } else {
+          const native = grammarButton(entry);
+          if (!native || native.disabled || native.getAttribute('aria-disabled') === 'true') return;
+          deactivateKanjiTab(entry);
+          native.click();
+        }
+        const word = getTargetWord(entry);
+        setTimeout(() => {
+          if (entry.isConnected && word === getTargetWord(entry)) showResult(entry);
+        },100);
+      });
+    }
+    if (header) {
+      if (header.nextElementSibling !== bar) header.after(bar);
+    } else if (bar.parentElement !== entry) entry.prepend(bar);
+    const ai = bar.lastElementChild, native = grammarButton(entry);
+    ai.disabled = !native || native.disabled || native.getAttribute('aria-disabled') === 'true';
+    ai.title = ai.disabled ? 'Sentence breakdown is unavailable for this entry' : 'Open Migaku’s AI sentence breakdown';
+    const active = tab.getAttribute('aria-selected') === 'true';
+    bar.firstElementChild.setAttribute('aria-pressed',String(active));
+    ai.setAttribute('aria-pressed',String(!active && !!native && isNativeTabActive(native)));
+    for (const b of bar.children) b.setAttribute('aria-controls',tab.getAttribute('aria-controls'));
   }
   function scanPopups() {
     const roots = observedRoots.keys();
@@ -1461,7 +1538,7 @@
         const current = popupStates.get(target);
         if (current?.active && current.word !== getTargetWord(target)) deactivateKanjiTab(target);
         createKanjiTab(target);
-        prioritize(target);
+        addShortcuts(target);
         bindNativeTabListeners(target);
       }
     }

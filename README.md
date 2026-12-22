@@ -1,19 +1,40 @@
 # Migaku userscripts
 
-Two independent Tampermonkey scripts for the Migaku web app. This project is unaffiliated with Migaku.
+Tampermonkey scripts for Migaku Study, dictionary shortcuts and an optional Chrome player snippet. This project is unaffiliated with Migaku.
 
 | Install | What it adds |
 | --- | --- |
 | [Migaku Card Badge](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Card-Badge.user.js) | Answer-side review counts and a sortable leech finder in Collection |
-| [MigakuPopupExtended](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js) | Kanji Academy stories, personal notes, priority popup tabs and second-tab word previews |
+| [MigakuPopupExtended](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js) | Kanji Academy stories, personal notes, shortcuts above the original tabs and second-tab word previews |
+| [Migaku Mobile](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Mobile.user.js) | Light by default on phones, appearance controls and native swipe grading |
+| [Custom Stats for desktop](https://greasyfork.org/scripts/532595) | Original charts and statistics by sguadalupe |
+| [iPhone ZIP with all four scripts](https://github.com/final-cymbal/migaku-userscripts/raw/refs/heads/main/Migaku-iPhone-Update.zip) | Portable builds with local dependencies and dedicated update links |
+| [Local player snippet](Migaku-Player-Shortcuts.txt) | Kanji lookup and top shortcuts inside the Migaku player |
 
 ## Installation and updates
 
 1. Enable Tampermonkey in your browser and open the install links above.
-2. Install or update each script once. Keep only one active copy of each. Replace the old MigakuPopupExtended if it is already installed.
+2. Install or update only the scripts you want. Keep only one active copy of each. Replace the old MigakuPopupExtended if it is already installed.
 3. Reload [Migaku Study](https://study.migaku.com/) and select Japanese. Reload other tabs where you use Migaku popups.
 
-Both scripts point their update and download URLs to the raw files on the main branch. Leave update checks enabled. To check immediately, use Tampermonkey's update command. Changes need a higher @version to be detected. The scripts do not run inside the native mobile app.
+Leave update checks enabled. Desktop Badge, Mobile and PopupExtended use this repository. Desktop Custom Stats follows the original author’s releases. The scripts do not run inside the native Migaku app.
+
+### iPhone Safari
+
+1. Download [Migaku-iPhone-Update.zip](https://github.com/final-cymbal/migaku-userscripts/raw/refs/heads/main/Migaku-iPhone-Update.zip) and keep it zipped in Files.
+2. Open Tampermonkey’s dashboard, choose **Utilities**, import the ZIP and allow it to replace existing copies. Select all four to move every script to its iPhone update channel. Each keeps its existing name and namespace.
+3. Allow Tampermonkey on **study.migaku.com** and reload your Study tab.
+4. Use the small circle near the bottom left for **Light**, **Auto** (follow iOS), **Dark** or **Migaku** (native appearance). This release starts in Light even after upgrading from Auto. It changes only the Study website. Swipe grading uses Migaku’s built-in option. Normally, reveal the answer and swipe left to fail or right to pass. Choose **Buttons** to get the regular grading buttons back.
+
+**Updating older ZIP installs** requires this import once. Older Mobile builds disabled updates, and the previous badge and stats used desktop downloads. The new [iPhone scripts](ios/) each check a small metadata file and download the portable build from this repository. Custom Stats follows the packaged version here. New upstream changes require another portable build. Keep automatic update checks enabled and allow automatic installation if desired. If raw.githubusercontent.com is blocked, import the latest ZIP again. A successful ZIP import alone does not test access to the update host.
+
+### Chrome local player
+
+Chrome does not allow Tampermonkey on another extension’s page. For AI alone, open a dictionary popup and try **Alt + the tab number** in the local player. Count visible Migaku tabs from the left starting at 1. Sentence breakdown is normally fifth when audio, images, word explanation and example sentences are available. The added Kanji shortcut is outside Migaku’s numbering.
+
+For both shortcuts, open the player’s DevTools and go to **Sources → Snippets**. Create a snippet named **m**, copy [Migaku-Player-Shortcuts.txt](Migaku-Player-Shortcuts.txt) into it and save. Use **Ctrl+Enter** to run. For subsequent sessions use **F12**, focus DevTools, press **Ctrl+O**, type **!m** and press **Enter**. Keep the player tab open between videos. Run once per page load. Update the saved snippet manually when the file changes.
+
+The snippet uses the existing AI tab. When you select Kanji it requests individual characters from KanjiAPI. The Academy and notes link opens the Study preview when a Japanese Study tab is already open. The snippet never calls video controls. A console timeout for `mgk--ShowVideoUi` comes from Migaku’s video interface. If the controls work, no action is needed. If playback is affected, reload and test before starting the snippet.
 
 ## Card Badge
 
@@ -41,7 +62,7 @@ The panel normally shows the selected language and hides suspended cards. **Last
 
 Open [Migaku Study](https://study.migaku.com/) in Japanese and let your enrolled Kanji Academy course finish syncing. On the first visit, the script tries to index unlocked kanji in the background. It refreshes after a day when Study is open. In Tampermonkey on the Study page, use **Kanji Academy status** to check the saved count or **Refresh Kanji Academy** to retry.
 
-Open a Migaku dictionary popup and choose **漢**. The first shortcuts are **漢** and the native AI sentence breakdown in its AI group when available. This works on supported web pages, including streaming sites where Migaku’s dictionary and Tampermonkey both run. Chrome’s built-in extension pages are outside Tampermonkey’s reach. Each distinct character gets its own source label. Available Academy stories take priority over cached dictionary results. Missing stories, unavailable courses and unknown kanji fall back to [KanjiAPI](https://kanjiapi.dev/). Click a character to open Jisho.
+Open a Migaku dictionary popup and choose **漢**. Two shortcuts below the entry heading open the same kanji and AI sentence breakdown as the original row. The original buttons stay in their usual order. The AI shortcut is disabled when Migaku has no sentence breakdown for that entry. This works on supported web pages, including streaming sites where Migaku’s dictionary and Tampermonkey both run. Chrome’s built-in extension pages are outside Tampermonkey’s reach. Each distinct character gets its own source label. Available Academy stories take priority over cached dictionary results. Missing stories, unavailable courses and unknown kanji fall back to [KanjiAPI](https://kanjiapi.dev/). Click a character to open Jisho.
 
 The popup script runs on HTTP and HTTPS pages because Migaku dictionaries can appear on other websites. Course access runs only on study.migaku.com. A local Tampermonkey cache holds the plain-text stories and components for use across tabs. Clear this cache from the Study tab's Tampermonkey menu before switching accounts on a shared browser. A website may be able to read text displayed in its own popup. Only missing characters are sent to KanjiAPI. The public repository contains no course materials or user data.
 
@@ -59,8 +80,10 @@ The preview requires the script to run at document start. If the normal warning 
 
 ## Maintenance
 
+Bump the relevant userscript version before publishing. From the repository root, run `python3 tools/player.py` to regenerate the standalone snippet from PopupExtended and `python3 tools/build.py` to regenerate the iPhone scripts, metadata and ZIP. The build downloads inputs pinned by SHA-256 in [tools/inputs.json](tools/inputs.json). The cache is ignored by Git. Review source changes and the pinned hashes before updating dependencies. Verify each script with `node --check` and check the archive with `python3 -m zipfile -t Migaku-iPhone-Update.zip`. Commit the generated files together with their sources.
+
 Migaku's interface and internal data structures can change. Test both a new card and a repeated card, a mixed-source word, the normal dictionary tabs and a second-tab lookup after updates. The Academy and word preview features depend on the web app's loaded course and search modules. If a browser blocks these integrations, the normal KanjiAPI fallback can still work.
 
 ## Credits and license
 
-MigakuPopupExtended is a modified version of the original 0.1.0 userscript by sguadalupe. This version adds the Academy reader, local index, source labels, fallback handling and word preview. The scripts are licensed under [GPL version 3](LICENSE). The external services and dependencies retain their respective licenses.
+MigakuPopupExtended is a modified version of the original 0.1.0 userscript by sguadalupe. This version adds the Academy reader, editor, source labels, fallback handling and word preview. The portable [Migaku Custom Stats](https://github.com/SebastianGuadalupe/MigakuStats) package is adapted from sguadalupe’s GPL-3.0 release 0.3.0. It includes local Vue, Pinia, Chart.js, pako and sql.js dependencies with license notices, plus character and numeric level pairs from the public [Migaku Kanji Addon](https://github.com/migaku-official/Migaku-Kanji-Addon). The portable badge includes sql.js and its license. No personal study data, course stories or extension packages are part of the downloads. The scripts are licensed under [GPL version 3](LICENSE). The external services and dependencies retain their respective licenses.

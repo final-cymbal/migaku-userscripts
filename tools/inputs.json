@@ -1,0 +1,66 @@
+{
+  "chart.js": {
+    "sha256": "48444a82d4edcb5bec0f1965faacdde18d9c17db3063d042abada2f705c9f54a",
+    "url": "https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"
+  },
+  "chart.license": {
+    "sha256": "41a84aa2caba645f966a18d9c2056b73e6d3a81d80bc0046bc0011a2634d4cce",
+    "url": "https://cdn.jsdelivr.net/npm/chart.js@4.5.1/LICENSE.md"
+  },
+  "check-icon": {
+    "sha256": "b2207362359b3e6baf3c965ce8888eecd8e8c73426fbd723abc2989ff4da44b6",
+    "url": "https://study.migaku.com/favicon.ico"
+  },
+  "kanji.db": {
+    "sha256": "bc081cd83f8c08906dd294a36e13174d8cfc4972bc9e552f5f97d5f3a909e578",
+    "url": "https://raw.githubusercontent.com/migaku-official/Migaku-Kanji-Addon/main/addon/kanji.db"
+  },
+  "pako-zlib.license": {
+    "sha256": "d8b499598e43d755ea8918448128259ff01820c50d94d5a48c8883d0a594ddb1",
+    "url": "https://cdn.jsdelivr.net/npm/pako@2.1.0/lib/zlib/README"
+  },
+  "pako.js": {
+    "sha256": "ede2693a4a6a5126b9d35669062b358ecab6ae7b9b86a1cf302feb45a8514907",
+    "url": "https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"
+  },
+  "pako.license": {
+    "sha256": "a04665b3b2de56c66730c1f720f528175739e4104f79073614aa611da1e85539",
+    "url": "https://cdn.jsdelivr.net/npm/pako@2.1.0/LICENSE"
+  },
+  "pinia.js": {
+    "sha256": "87917fbffd9e6e8c590acaa4240103fc3d59497a51b92925a6dc0d0bbc2854da",
+    "url": "https://cdn.jsdelivr.net/npm/pinia@3.0.3/dist/pinia.iife.prod.js"
+  },
+  "pinia.license": {
+    "sha256": "91a2845c4db44e7497b514b98634a674c737986ad0db81599307cf733bf850b2",
+    "url": "https://cdn.jsdelivr.net/npm/pinia@3.0.3/LICENSE"
+  },
+  "sql-asm.js": {
+    "sha256": "c83beac167ae9c1af075449555b1db68b24b5280d0fc65c1f7ac4d1cd103459d",
+    "url": "https://cdn.jsdelivr.net/npm/sql.js@1.13.0/dist/sql-asm.js"
+  },
+  "sql.license": {
+    "sha256": "60a3f6e4d7b29b4321359e683b36cf198d24f58e24582070f56e6fa89d5ee2be",
+    "url": "https://cdn.jsdelivr.net/npm/sql.js@1.13.0/LICENSE"
+  },
+  "sql.min.js": {
+    "sha256": "dce85f77dd0b7dbcc393c4b68b9bfdd6ae08088d7854339a05136f330d1e6bd9",
+    "url": "https://cdn.jsdelivr.net/npm/sql.js@1.13.0/dist/sql-wasm.min.js"
+  },
+  "sql.wasm": {
+    "sha256": "0734155c83e493983d1f2ff5b09a4fab6e35a32e9449c7e4e545756439f62d73",
+    "url": "https://cdn.jsdelivr.net/npm/sql.js@1.13.0/dist/sql-wasm.wasm"
+  },
+  "stats.js": {
+    "sha256": "5c0e506264947a22b35ace457c87978eb9c0f681b2460d6d85e9bbe3f688c429",
+    "url": "https://update.greasyfork.org/scripts/532595/Migaku%20Custom%20Stats.user.js"
+  },
+  "vue.js": {
+    "sha256": "e0a2a0866a8de8887542e24f3c218aad3d907b88f30966068792ba992296dc9f",
+    "url": "https://cdn.jsdelivr.net/npm/vue@3.5.44/dist/vue.global.prod.js"
+  },
+  "vue.license": {
+    "sha256": "1bb85cc9b13b81ef41c81c51866172fc345e0503c86726a6755b796590b70175",
+    "url": "https://cdn.jsdelivr.net/npm/vue@3.5.44/LICENSE"
+  }
+}
