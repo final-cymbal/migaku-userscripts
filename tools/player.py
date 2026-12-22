@@ -43,7 +43,7 @@ s+="""
     }
   }
 """
-s+=part('  function createKanjiTab','  // Mobile SRS')+part('  function start()','    registerWordOwner();')+part('    observeRoot(document);','  if (maybeWordViewer())')+'  start();\n})();\n'
+s+=part('  function createKanjiTab','  // SRS uses')+part('  function start()','    registerWordOwner();')+part('    observeRoot(document);','  if (maybeWordViewer())')+'  start();\n})();\n'
 s=s.replace("  const pendingRequests = new Map();\n","")
 s=s.replace(part('    .MPKT__edit {','    .${INJECTED_TAB_CLASS}['),'').replace(part('    .MPKT__note {','    .MPKT__notesLink'),'')
 assert not any(x in s for x in ['GM_','CardMgr','IS_STUDY','readAcademy','innerHTML','eval(','append(channel)'])

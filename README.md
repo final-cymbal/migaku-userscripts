@@ -5,7 +5,7 @@ Tampermonkey scripts for Migaku Study, dictionary shortcuts and an optional Chro
 | Install | What it adds |
 | --- | --- |
 | [Migaku Card Badge](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Card-Badge.user.js) | Answer-side review counts and a sortable leech finder in Collection |
-| [MigakuPopupExtended](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js) | Academy notes and links per kanji, dictionary shortcuts and mobile SRS word tracking |
+| [MigakuPopupExtended](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js) | Academy notes and links per kanji, dictionary shortcuts and SRS word tracking on desktop and iPhone |
 | [Migaku Mobile](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Mobile.user.js) | A fixed dark palette on touch devices, independent of the iOS appearance setting |
 | [Custom Stats for desktop](https://greasyfork.org/scripts/532595) | Original charts and statistics by sguadalupe |
 | [iPhone ZIP with all four scripts](https://github.com/final-cymbal/migaku-userscripts/raw/refs/heads/main/Migaku-iPhone-Update.zip) | Portable builds with local dependencies and dedicated update links |
@@ -24,15 +24,21 @@ Leave update checks enabled. Desktop Badge, Mobile and PopupExtended use this re
 1. Download [Migaku-iPhone-Update.zip](https://github.com/final-cymbal/migaku-userscripts/raw/refs/heads/main/Migaku-iPhone-Update.zip) and keep it zipped in Files.
 2. Open Tampermonkey’s dashboard, choose **Utilities**, import the ZIP and allow it to replace existing copies. Select all four to move every script to its iPhone update channel. Each keeps its existing name and namespace.
 3. Allow Tampermonkey on **study.migaku.com** and reload your Study tab.
-4. Open Japanese **Study**. On a review card, **漢 Kanji** and **Track** appear near the top. They work without the dictionary popup. The buttons belong to PopupExtended, so they also work if you disable the separate Mobile appearance script.
-
-**漢 Kanji** lists words from the visible side of the current card. Select a word for a separate breakdown of every distinct kanji, including any personal Academy note or mnemonic. **Refresh Academy** reloads your enrolled cards. If the word you want is missing, reveal the answer. Unparsed kanji can still be broken down.
-
-**Track** lists words recognized by Migaku. Pick the word from the sentence, check the reading, then tap **Track** with that word's name to confirm. Only this action sets Migaku's tracking flag. It leaves grades, known status and the card itself alone. Just opening the picker has no effect. If a save times out, check your tracked words in Migaku before retrying.
+4. Open a Japanese review card and look for **漢 Kanji** and **Track** near the top.
 
 **Migaku Mobile 2.0** applies Migaku's dark palette on the Study website. It isolates the app's automatic colour preference from phone changes and leaves saved theme and swipe settings alone. Use Migaku's own swipe option. If iOS Dark Mode still blanks the page, exclude study.migaku.com from any separate Safari darkening extension or temporarily switch iOS to Light and reload. The mobile palette stays dark even with iOS in Light.
 
 **Updating older ZIP installs** requires this import once. Older Mobile builds disabled updates, and the previous badge and stats used desktop downloads. The new [iPhone scripts](ios/) each check a small metadata file and download the portable build from this repository. Custom Stats follows the packaged version here. New upstream changes require another portable build. Keep automatic update checks enabled and allow automatic installation if desired. If raw.githubusercontent.com is blocked, import the latest ZIP again. A successful ZIP import alone does not test access to the update host.
+
+### Japanese Study shortcuts on desktop and iPhone
+
+Update **MigakuPopupExtended** to 0.6.0 or later and reload Study. Both shortcuts work directly on review cards, including when the dictionary popup or the separate Mobile appearance script is off.
+
+**漢 Kanji** lists words from the visible side of the current card. Select a word for a separate breakdown of every distinct kanji, including any personal Academy note or mnemonic. **Refresh Academy** reloads your enrolled cards. If the word you want is missing, reveal the answer. Unparsed kanji can still be broken down.
+
+**Track** checks Migaku's word list each time you open it. Green checkmarks show which words and readings are already tracked. **Individual kanji** lists characters Migaku also recognizes on their own. Tracking a compound leaves the individual kanji alone.
+
+Choose the word or kanji you want, check the reading, and press **Track** with its name to save. **Done** just closes the picker. The script asks Migaku to sync and reads the tracking flag back before adding a checkmark. If sync is pending, the checkmark confirms the local save only. Reopen **Track** after syncing to recheck the list. Tracking leaves grades, known status and the card itself unchanged.
 
 ### Chrome local player
 
@@ -78,7 +84,7 @@ On Study, the **漢** tab looks up notes as you open it. Matching word-card note
 
 On other websites, opening **漢** shows cached Academy notes and personal stories in a closed shadow root, separate from the page’s regular text. Use this on trusted sites. The link under each matched kanji opens that exact Academy card. For example, 閉店 has separate links for 閉 and 店 if both exist. The script never places note text in a link. With a Study tab already running, a single-card preview asks that tab for live notes and lets you open the note editor there without leaving your SRS session. When starting Study from a link, the script opens the card in Collection or its note dialog. A missing Academy entry still gets a dictionary breakdown.
 
-After updating, open Study in Japanese and use **Refresh Kanji Academy** in Tampermonkey or **Refresh Academy** in the mobile picker. Refresh again after editing notes in Migaku itself or enrolling in a new level. Reopen any old popup after the refresh.
+After updating, open Study in Japanese and use **Refresh Kanji Academy** in Tampermonkey or **Refresh Academy** in the Study picker. Refresh again after editing notes in Migaku itself or enrolling in a new level. Reopen any old popup after the refresh.
 
 ### Word-card links
 
