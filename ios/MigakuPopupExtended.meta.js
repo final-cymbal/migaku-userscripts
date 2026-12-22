@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.6.0
+// @version      0.6.1
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/ios/MigakuPopupExtended.meta.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/ios/MigakuPopupExtended.user.js

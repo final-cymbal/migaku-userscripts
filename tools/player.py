@@ -1,8 +1,14 @@
 from pathlib import Path
-src=Path('MigakuPopupExtended.user.js').read_text()
+from notices import licensed, desktop_source
+src=desktop_source('MigakuPopupExtended.user.js')
 def part(start,end): return src[src.index(start):src.index(end,src.index(start)+len(start))]
 s="""// Migaku local player · popup shortcuts. Run as a DevTools Snippet in the player.
-// Adapted from MigakuPopupExtended by sguadalupe, GPL-3.0.
+// Adapted from MigakuPopupExtended 0.1.0. Copyright (C) sguadalupe (SebastianGuadalupe).
+// Upstream project: https://github.com/SebastianGuadalupe/MigakuPopupExtended
+// Modified by final-cymbal on 2026-12-22 for the local player and its shortcuts.
+// Distributed under the GNU General Public License, version 3, without warranty.
+// The full license follows the code. Bundled libraries retain their own notices.
+// Source and build instructions: https://github.com/final-cymbal/migaku-userscripts
 // On clicking 漢, fetch individual kanji from KanjiAPI. No account or extension APIs.
 (() => {
   'use strict';
@@ -47,4 +53,4 @@ s+=part('  function createKanjiTab','  // SRS uses')+part('  function start()','
 s=s.replace("  const pendingRequests = new Map();\n","")
 s=s.replace(part('    .MPKT__edit {','    .${INJECTED_TAB_CLASS}['),'').replace(part('    .MPKT__note {','    .MPKT__notesLink'),'')
 assert not any(x in s for x in ['GM_','CardMgr','IS_STUDY','readAcademy','innerHTML','eval(','append(channel)'])
-Path('Migaku-Player-Shortcuts.txt').write_text(s)
+Path('Migaku-Player-Shortcuts.txt').write_bytes(licensed(s).encode('utf-8'))

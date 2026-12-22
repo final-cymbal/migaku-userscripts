@@ -1,5 +1,6 @@
 """Build the portable iPhone scripts and ZIP. Run from the repository root with Python 3."""
 from pathlib import Path
+from notices import GPL, desktop_source, licensed
 import base64, gzip, hashlib, json, os, re, sqlite3, textwrap, urllib.request, zipfile
 
 root = Path(__file__).resolve().parents[1]
@@ -87,10 +88,20 @@ chart=chart.replace('"undefined"!=typeof window&&(window.Chart=Tn),','')
 libs=js('vue')+'\n;\n'+js('pinia')+'\n;\n'+modulewrap('Chart',chart)+modulewrap('pako',js('pako'))+modulewrap('initSqlJs',js('sql.min'))
 licenses=['vue','pinia','chart','kurkle','pako','pako-zlib']
 lic='\n\n'.join(n+'\n'+txt(n+'.license').strip() for n in licenses)+'\n\nsql.js\n'+(cache/'sql.license').read_text().strip()
+lic += '\n\n' + (tools / 'stats-notices.txt').read_text(encoding='utf-8').strip()
 assert '*/' not in lic
+# Direct support requests for the fork away from the original author.
+header = re.sub(r'^// @supportURL +.*\n', '', header, flags=re.M)
+header = re.sub(r'^// @homepageURL +.*$', '// @homepageURL  https://github.com/final-cymbal/migaku-userscripts', header, flags=re.M)
+
 src=header+'''
-// iPhone packaging, 2026-12-22. Modified from Migaku Custom Stats 0.3.0
-// by sguadalupe, GPL-3.0. Original source via Greasy Fork 532595. Portable builds update via GitHub.
+// Original Migaku Custom Stats 0.3.0. Copyright (C) sguadalupe (SebastianGuadalupe).
+// Original script: https://greasyfork.org/scripts/532595
+// Upstream source: https://github.com/SebastianGuadalupe/MigakuStats
+// Modified by final-cymbal on 2026-12-22 for offline dependencies and iPhone updates.
+// Distributed under the GNU General Public License, version 3, without warranty.
+// The full license follows the code. Bundled libraries retain their own notices.
+// Source and build instructions: https://github.com/final-cymbal/migaku-userscripts
 // Bundled Vue 3.5.44, Pinia 3.0.3, Chart.js 4.5.1 (global assignment removed),
 // pako 2.1.0 and sql.js 1.13.0. CSS uses the original DOM fallback.
 // The Jōyō, JLPT and Kanken filters use local snapshots of the original queries
@@ -114,7 +125,7 @@ assert not any(x in src for x in ('// @require','// @connect','https://cdn.jsdel
 
 portable_stats=src
 
-src=(root/"Migaku-Card-Badge.user.js").read_text()
+src=desktop_source('Migaku-Card-Badge.user.js')
 sql=(cache/'sql-asm.js').read_bytes()
 sha=hashlib.sha256(sql).hexdigest()
 assert sha in src
@@ -157,25 +168,45 @@ src=src[:src.rindex('})();')]+'''\n  /* sql.js 1.13.0, dist/sql-asm.js from http
 # portable tracks and must not silently switch back to desktop dependencies.
 url = 'https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/ios/'
 scripts = [
-    ('Migaku-Card-Badge',src,True),
-    ('Migaku-Custom-Stats',portable_stats,True),
-    ('MigakuPopupExtended',(root/'MigakuPopupExtended.user.js').read_text(),False),
-    ('Migaku-Mobile',(root/'Migaku-Mobile.user.js').read_text(),False),
+    ('Migaku-Card-Badge',src,'.1'),
+    ('Migaku-Custom-Stats',portable_stats,'.2'),
+    ('MigakuPopupExtended',desktop_source('MigakuPopupExtended.user.js'),''),
+    ('Migaku-Mobile',desktop_source('Migaku-Mobile.user.js'),''),
 ]
+third_party = ("""Third-party software in the iPhone userscripts
+
+Card Badge embeds sql.js 1.13.0. Custom Stats includes sql.js 1.13.0,
+Vue 3.5.44, Pinia 3.0.3, Chart.js 4.5.1 (global assignment removed),
+@kurkle/color and pako 2.1.0. Additional notices follow those licenses.
+Character and rank pairs come from the Migaku Kanji Addon (GPLv3).
+https://github.com/migaku-official/Migaku-Kanji-Addon
+
+Original scripts by sguadalupe, modified by final-cymbal on 2026-12-22
+https://github.com/SebastianGuadalupe/MigakuPopupExtended
+https://github.com/SebastianGuadalupe/MigakuStats
+Source, build scripts and pinned library inputs
+https://github.com/final-cymbal/migaku-userscripts
+
+""" + lic + '\n').encode('utf-8')
+(root / 'THIRD-PARTY-NOTICES.txt').write_bytes(third_party)
+
 with zipfile.ZipFile(root/'Migaku-iPhone-Update.zip','w') as archive:
     for label, script, extra_version in scripts:
         meta,body = replace_icon(script).split('// ==/UserScript==',1)
         if extra_version:
-            meta = re.sub(r'(?m)^(// @version +[0-9.]+)$',r'\g<1>.1',meta)
+            meta = re.sub(r'(?m)^(// @version +[0-9.]+)$',r'\g<1>' + extra_version,meta)
         for tag,ext in [('updateURL','.meta.js'),('downloadURL','.user.js')]:
             meta,n = re.subn(r'(?m)^// @'+tag+r' +.*$', '// @'+tag.ljust(13)+url+label+ext,meta)
             assert n == 1
         assert not re.search(r'^// @(require|resource) ',meta,re.M)
         title = re.search(r'(?m)^// @name +(.+)$',meta)[1]
-        js = (meta+'// ==/UserScript=='+body).encode()
+        js = licensed(meta+'// ==/UserScript=='+body).encode('utf-8')
         check = re.sub(r'(?m)^// @icon +.*\n','',meta) + '// ==/UserScript==\n'
         (output/(label+'.user.js')).write_bytes(js)
         (output/(label+'.meta.js')).write_bytes(check.encode())
         entry = zipfile.ZipInfo(title+'.user.js')
         archive.writestr(entry,js,compress_type=zipfile.ZIP_DEFLATED,compresslevel=9)
         print(title, re.search(r'(?m)^// @version +(.+)$',meta)[1],len(js))
+
+    for filename, data in [('LICENSE', GPL), ('THIRD-PARTY-NOTICES.txt', third_party)]:
+        archive.writestr(zipfile.ZipInfo(filename), data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)

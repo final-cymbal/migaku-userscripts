@@ -11,6 +11,14 @@ Tampermonkey scripts for Migaku Study, dictionary shortcuts and an optional Chro
 | [iPhone ZIP with all four scripts](https://github.com/final-cymbal/migaku-userscripts/raw/refs/heads/main/Migaku-iPhone-Update.zip) | Portable builds with local dependencies and dedicated update links |
 | [Local player snippet](Migaku-Player-Shortcuts.txt) | Kanji lookup and top shortcuts inside the Migaku player |
 
+## Screenshots
+
+| [Migaku Card Badge](#card-badge) | [MigakuPopupExtended](#japanese-study-shortcuts-on-desktop-and-iphone) |
+| --- | --- |
+| [![A revealed card with pass and fail history above the Collection leech finder sorted by failures](screenshots/Migaku-Card-Badge.png)](screenshots/Migaku-Card-Badge.png) | [![Kanji breakdown for 閉店 with editable notes and a Track picker showing words already tracked](screenshots/MigakuPopupExtended.png)](screenshots/MigakuPopupExtended.png) |
+
+Select either screenshot to enlarge it. These demos use sample cards, notes and mnemonics.
+
 ## Installation and updates
 
 1. Enable Tampermonkey in your browser and open the install links above.
@@ -94,10 +102,16 @@ The preview requires the script to run at document start. If the normal warning 
 
 ## Maintenance
 
-Bump the relevant userscript version before publishing. From the repository root, run `python3 tools/player.py` to regenerate the standalone snippet from PopupExtended and `python3 tools/build.py` to regenerate the iPhone scripts, metadata and ZIP. The build downloads inputs pinned by SHA-256 in [tools/inputs.json](tools/inputs.json). The cache is ignored by Git. Review source changes and the pinned hashes before updating dependencies. Verify each script with `node --check` and check the archive with `python3 -m zipfile -t Migaku-iPhone-Update.zip`. Commit the generated files together with their sources.
+Bump the relevant userscript version before publishing. From the repository root, run `python3 tools/player.py` to regenerate the standalone snippet from PopupExtended and `python3 tools/build.py` to regenerate the iPhone scripts, metadata and ZIP. The build checks that each desktop script ends with the full GPL text from [LICENSE](LICENSE). Keep that comment intact when editing. The player snippet and iPhone scripts receive the same notice automatically. The build downloads inputs pinned by SHA-256 in [tools/inputs.json](tools/inputs.json). The cache is ignored by Git. Review source changes and the pinned hashes before updating dependencies. Verify each script with `node --check` and check the archive with `python3 -m zipfile -t Migaku-iPhone-Update.zip`. Commit the generated files together with their sources.
 
 Migaku's interface and internal data structures can change. Test both a new card and a repeated card, a mixed-source word, the normal dictionary tabs and a second-tab lookup after updates. The Academy and word preview features depend on the web app's loaded course and search modules. If a browser blocks these integrations, the normal KanjiAPI fallback can still work.
 
 ## Credits and license
 
-MigakuPopupExtended is a modified version of the original 0.1.0 userscript by sguadalupe. This version adds the Academy reader, editor, source labels, fallback handling and word preview. The portable [Migaku Custom Stats](https://github.com/SebastianGuadalupe/MigakuStats) package is adapted from sguadalupe’s GPL-3.0 release 0.3.0. It includes local Vue, Pinia, Chart.js, pako and sql.js dependencies with license notices, plus character and numeric level pairs from the public [Migaku Kanji Addon](https://github.com/migaku-official/Migaku-Kanji-Addon). The portable badge includes sql.js and its license. No personal study data, course stories or extension packages are part of the downloads. The scripts are licensed under [GPL version 3](LICENSE). The external services and dependencies retain their respective licenses.
+Thank you to [SebastianGuadalupe (sguadalupe)](https://github.com/SebastianGuadalupe) for both original scripts.
+
+- [MigakuPopupExtended](https://github.com/SebastianGuadalupe/MigakuPopupExtended) started from the author's GPLv3 userscript version 0.1.0. This fork adds the Academy reader and note editor, review shortcuts, tracking and word previews. The optional [local player snippet](Migaku-Player-Shortcuts.txt) adapts the popup code for the Chrome player.
+- [Migaku Custom Stats](https://github.com/SebastianGuadalupe/MigakuStats) is the original author's work. The desktop link installs [the original from Greasy Fork](https://greasyfork.org/scripts/532595). The [iPhone edition](ios/Migaku-Custom-Stats.user.js) adapts release 0.3.0 to bundle dependencies, use local rank filters and check for updates here.
+- The portable stats filters use only characters and numeric ranks from the [Migaku Kanji Addon](https://github.com/migaku-official/Migaku-Kanji-Addon). No private study records, personal notes or course stories are distributed.
+
+The userscripts and player snippet are distributed under the [GNU General Public License, version 3](LICENSE), without warranty. Each standalone script includes the full license. The iPhone ZIP also contains a separate `LICENSE` file and `THIRD-PARTY-NOTICES.txt`. Bundled libraries retain their own [copyright and license notices](THIRD-PARTY-NOTICES.txt). The [build scripts](tools/) and [pinned sources](tools/inputs.json) are available here. Migaku and its artwork belong to their respective owners.
