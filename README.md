@@ -83,11 +83,11 @@ Open [Collection](https://study.migaku.com/collection/) or an individual deck, t
 - **Hard** matches the badge's red dot. It uses up to ten recent attempts and requires at least five.
 - **Leeches** starts at eight lifetime failures. Edit **Min fails** to change the threshold. This filter is local to the panel and never tags or suspends cards.
 
-**Track a word from a difficult card** with Migaku Card Badge 1.5.2 on desktop or 1.5.2.1 on iPhone. In **Leeches**, **Hard** or **All reviewed**, select **Track** beside a Japanese custom or unlocked course card. This opens the same picker as in Study and works even without PopupExtended installed.
+**Track a word from a difficult card** with Migaku Card Badge 1.5.3 on desktop or 1.5.3.1 on iPhone. In **Leeches**, **Hard** or **All reviewed**, select **Track** beside a Japanese custom or unlocked course card. This opens the same picker as in Study and works even without PopupExtended installed.
 
 On phones, tap **Filters** for the failure threshold, minimum reviews, maximum pass rate and suspended cards. **Search** opens the keyboard only when tapped.
 
-For Academy decks, Card Stats reads titles from Migaku’s course summaries. If a row still shows a card ID, tap **Track** to check the card directly. Locked cards stay unavailable. A kanji needs a recognized dictionary entry to be tracked.
+For custom cards, Track checks the card ID and deck directly even when Collection search misses a word or sentence. For Academy decks, Card Stats reads titles from Migaku’s course summaries. If a row still shows a card ID, tap **Track** to check the card directly. Locked cards stay unavailable. A kanji needs a recognized dictionary entry to be tracked.
 
 The picker preselects a single identified target if it is untracked. Keep that selection or choose another word or individual kanji, check the reading and press **Track** with its name to confirm. Green checkmarks show existing tracking. **Done** returns you to the same results and scroll position. Opening the picker leaves tracking unchanged.
 

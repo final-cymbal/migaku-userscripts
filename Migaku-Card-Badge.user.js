@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Card Badge
 // @namespace    local.migaku.card-badge
-// @version      1.5.2
+// @version      1.5.3
 // @description  Show review history on card backs and find leeches and track selected words in Collection.
 // @icon         https://study.migaku.com/favicon.ico
 // @license      GPL-3.0
@@ -673,7 +673,7 @@
   // Load just the selected card. Never infer a trackable word from its title or ID.
   async function collectionWords(channel) {
     const reply=data=>channel.dispatchEvent(new CustomEvent('mpkt-words',{detail:JSON.stringify(data)}));
-    const unavailable={error:'Card unavailable. Sync Collection and refresh Card stats.'};
+    const unavailable=why=>reply({error:'Card unavailable. '+why});
     try {
       const input=JSON.parse(channel.dataset.selection);
       const {id,deck,path}=input;
@@ -681,32 +681,42 @@
         /^\/collection(?:\/(?:deck|course)\/[^/]+)?\/?$/.test(path) &&
         !!document.querySelector('.MIGAKU-SRS[data-mgk-lang-selected="ja"]');
       const app=document.getElementById('app')?.__vue_app__;
-      if (!valid() || !app || !Number.isSafeInteger(id) || !id || !Number.isSafeInteger(deck)) return reply(unavailable);
+      if (!valid() || !app) return unavailable('Open Japanese Collection first.');
+      if (!Number.isSafeInteger(id) || !id || !Number.isSafeInteger(deck)) return unavailable('Invalid card or deck ID.');
       const url=await studyModule();
-      if (!url) return reply(unavailable);
+      if (!url) return unavailable('Migaku’s card reader is still loading.');
       const {default:api}=await import(url);
       const user=app.config?.globalProperties?.$pinia?._s?.get('user');
-      // Course cards need not be present in Collection's generic search.
-      // A lookup by exact ID must still confirm the live card and access on every save.
+      // A missing search result is inconclusive, including for mined cards.
+      // Honor explicit locks and re-read the exact card before each save.
       let hit;
       try {
         const rows=await api.CardMgr_search({query:'',queryField:'',kind:'CARD_IDS',cardIds:[id],
           deckIds:[],typeIds:[],offset:0,limit:50,lang:'ja'});
         hit=rows?.find(r=>String(r.card?.cardId ?? r.card?.id)===String(id));
-      } catch { /* An enrolled course has its own detail endpoint. */ }
+      } catch { /* Both deck types support direct lookup. */ }
       const c=hit?.card, course=hit ? hit.type==='CourseCard' : input.course;
       const accessible=x=>x && !x.del && !x.seedDel && !x.isLocked &&
         (x.deckId==null || String(x.deckId)===String(deck)) && (!x.language || x.language==='ja');
-      if (!valid() || (hit && (!accessible(c) || hit.isLocked)) ||
-          (input.course && !course) || (!course && hit?.type!=='CustomCard') ||
-          (course && !c?.isSample && user?.isFreeTrial)) return reply(unavailable);
+      if (!valid()) return unavailable('Collection changed. Reopen Track.');
+      if ((hit && (!accessible(c) || hit.isLocked)) || (course && !c?.isSample && user?.isFreeTrial))
+        return unavailable('Migaku reports a locked, removed or moved card.');
+      if ((input.course && !course) || (hit && !course && hit.type!=='CustomCard'))
+        return unavailable('The card type changed. Refresh Card stats.');
 
       // Exclude translations, notes, stories and media from the parser.
       const discard=['audio','video','images','svg','story','components','mnemonics','notes',
         'sentenceTranslation','literalTranslation','definitions','variants','charImage','fontImage','extraInfo'];
-      const detail=course ? await api.CardMgr_getCourseCard({id,x:true,discard}) : await api.CardMgr_get({id});
-      if (!valid() || !accessible(detail) || String(detail.id ?? detail.cardId)!==String(id) ||
-          (course && !(detail.isLocked===false || detail.isLocked===0 || c?.isSample))) return reply(unavailable);
+      let detail;
+      try {
+        detail=course ? await api.CardMgr_getCourseCard({id,x:true,discard}) : await api.CardMgr_get({id});
+      } catch { return unavailable('Migaku could not read this card. Try opening its title.'); }
+      if (!valid() || !detail || String(detail.id ?? detail.cardId)!==String(id))
+        return unavailable('Migaku could not confirm the card ID.');
+      if (!course && String(detail.deckId)!==String(deck))
+        return unavailable('The deck no longer matches. Refresh Card stats.');
+      if (!accessible(detail) || (course && !(detail.isLocked===false || detail.isLocked===0 || c?.isSample)))
+        return unavailable('Migaku could not confirm access to this card.');
       function clean(raw) {
         if (typeof raw!=='string') return '';
         const tpl=document.createElement('template');
@@ -723,7 +733,7 @@
       collect(sentences,detail.sentence);
       if (!course && detail.fields) {
         let template=detail.cardType;
-        const typeId=detail.typeId ?? detail.cardTypeId ?? c.typeId;
+        const typeId=detail.typeId ?? detail.cardTypeId ?? c?.typeId;
         if (Array.isArray(detail.fields) && !template && typeId!=null) {
           try { template=await api.CardTypeMgr_get({id:typeId}); } catch { /* Word relations still work. */ }
         }
@@ -736,7 +746,7 @@
           else if (labels.some(s=>/^(sentence|examplesentences?|context|sentencefield|例文|文|satz|beispielsatz)$/.test(s))) collect(sentences,value);
         }
       }
-      if (!valid()) return reply(unavailable);
+      if (!valid()) return unavailable('Collection changed. Reopen Track.');
       const {words,add,parse,individuals,resolve}=trackingWords();
       const relations=JSON.parse(input.relations || '[]');
       // Kanji Academy cards use char. Do not select a related compound in its place.
@@ -754,7 +764,7 @@
       if (!words.length) return reply({error:'No Japanese dictionary words found on this card.'});
       await individuals(api);
       const stamp=JSON.stringify([id,deck,course,[...targets],[...sentences]]);
-      if (!valid() || (input.word && stamp!==input.stamp)) return reply(unavailable);
+      if (!valid() || (input.word && stamp!==input.stamp)) return unavailable('The card changed. Reopen Track.');
       const result=await resolve(api,input,valid);
       reply(input.word ? result : {...result,stamp,sentence:[...sentences].join('\n')});
     } catch { reply({error:'Could not verify this card or its tracking. Refresh Card stats and try again.'}); }
