@@ -7,7 +7,6 @@
       location.pathname !== '/pages/player/index.html') return;
   if (document.documentElement.hasAttribute('data-mpkt-player')) return;
   document.documentElement.setAttribute('data-mpkt-player','1');
-  const VIEW_PATH = /^\/collection\/word-cards\/?$/;
   const POPUP_SELECTOR = ".PopupDictContainer .UiPopupDict";
   const ENTRY_SELECTOR = ".UiDictEntry";
   const NAV_LIST_SELECTOR = ".UiDictMedia__nav__list";
@@ -22,13 +21,15 @@
   const styledRoots = new WeakSet();
   const observedRoots = new Map();
   let scanTimer;
-  function lookupParams(url) {
-    if (url.origin !== 'https://study.migaku.com' || !VIEW_PATH.test(url.pathname)) return null;
-    const dictForm = url.searchParams.get('dictForm') || '';
-    const secondary = url.searchParams.get('secondary') || '';
-    const language = url.searchParams.get('language') || 'ja';
-    if (language !== 'ja' || !dictForm.trim() || dictForm.length > 128 || secondary.length > 128) return null;
-    return {dictForm,secondary,language};
+  function academyLink(ch,id) {
+    const target = new URL('https://study.migaku.com/collection/');
+    if (Number.isSafeInteger(id) && id) target.searchParams.set('cardIds',String(id));
+    target.hash = new URLSearchParams({'mpkt-kanji':ch}).toString();
+    const link = createElement('a','MPKT__notesLink','Open ' + ch + ' in Kanji Academy ↗');
+    link.href = target.href;
+    link.rel = 'noopener noreferrer';
+    link.target = '_blank';
+    return link;
   }
   function normalizeApiResponse(character, data) {
     return {
@@ -508,17 +509,6 @@
     line.append(labelElement, readingsElement);
     return line;
   }
-  function popupParams(entry,word) {
-    for (const a of entry.querySelectorAll('a[href*="/collection/word-cards"]')) {
-      try {
-        const query = lookupParams(new URL(a.href));
-        if (query?.dictForm === word) return query;
-      } catch { /* No usable link. */ }
-    }
-    const header = entry.querySelector('.UiDictEntry__header [data-mgk-term]');
-    const secondary = header?.getAttribute('data-mgk-secondary') || header?.getAttribute('data-mgk-reading') || '';
-    return {dictForm:word,secondary,language:'ja'};
-  }
   async function showKanjiTab(entry) {
     const state = ensurePopupState(entry);
     const panel = getPanel(entry);
@@ -548,7 +538,6 @@
       return;
     }
     renderLoading(injectedPanel, word);
-    const params = popupParams(entry,word);
     const rows = await fetchKanjiRows(characters);
     if (state.renderToken !== renderToken || !entry.isConnected) return;
     if (getTargetWord(entry) !== word) { deactivateKanjiTab(entry); return; }
@@ -557,11 +546,11 @@
       return;
     }
     renderRows(injectedPanel, rows);
-    const link = createElement('a','MPKT__notesLink','Academy & my notes in Migaku ↗');
-    link.href = 'https://study.migaku.com/collection/word-cards?' + new URLSearchParams(params) + '#notes';
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    injectedPanel.prepend(link);
+
+    for (const row of injectedPanel.querySelectorAll('.MPKT__row')) {
+      const ch = row.querySelector('.MPKT__character').textContent;
+      row.querySelector('.MPKT__content').append(academyLink(ch));
+    }
   }
   function createKanjiTab(entry) {
     const state = ensurePopupState(entry);

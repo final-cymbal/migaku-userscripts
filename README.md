@@ -5,8 +5,8 @@ Tampermonkey scripts for Migaku Study, dictionary shortcuts and an optional Chro
 | Install | What it adds |
 | --- | --- |
 | [Migaku Card Badge](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Card-Badge.user.js) | Answer-side review counts and a sortable leech finder in Collection |
-| [MigakuPopupExtended](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js) | Kanji Academy stories, personal notes, shortcuts above the original tabs and second-tab word previews |
-| [Migaku Mobile](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Mobile.user.js) | Light by default on phones, appearance controls and native swipe grading |
+| [MigakuPopupExtended](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js) | Academy notes and links per kanji, dictionary shortcuts and mobile SRS word tracking |
+| [Migaku Mobile](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Mobile.user.js) | A fixed dark palette on touch devices, independent of the iOS appearance setting |
 | [Custom Stats for desktop](https://greasyfork.org/scripts/532595) | Original charts and statistics by sguadalupe |
 | [iPhone ZIP with all four scripts](https://github.com/final-cymbal/migaku-userscripts/raw/refs/heads/main/Migaku-iPhone-Update.zip) | Portable builds with local dependencies and dedicated update links |
 | [Local player snippet](Migaku-Player-Shortcuts.txt) | Kanji lookup and top shortcuts inside the Migaku player |
@@ -24,7 +24,13 @@ Leave update checks enabled. Desktop Badge, Mobile and PopupExtended use this re
 1. Download [Migaku-iPhone-Update.zip](https://github.com/final-cymbal/migaku-userscripts/raw/refs/heads/main/Migaku-iPhone-Update.zip) and keep it zipped in Files.
 2. Open Tampermonkey’s dashboard, choose **Utilities**, import the ZIP and allow it to replace existing copies. Select all four to move every script to its iPhone update channel. Each keeps its existing name and namespace.
 3. Allow Tampermonkey on **study.migaku.com** and reload your Study tab.
-4. Use the small circle near the bottom left for **Light**, **Auto** (follow iOS), **Dark** or **Migaku** (native appearance). This release starts in Light even after upgrading from Auto. It changes only the Study website. Swipe grading uses Migaku’s built-in option. Normally, reveal the answer and swipe left to fail or right to pass. Choose **Buttons** to get the regular grading buttons back.
+4. Open Japanese **Study**. On a review card, **漢 Kanji** and **Track** appear near the top. They work without the dictionary popup. The buttons belong to PopupExtended, so they also work if you disable the separate Mobile appearance script.
+
+**漢 Kanji** lists words from the visible side of the current card. Select a word for a separate breakdown of every distinct kanji, including any personal Academy note or mnemonic. **Refresh Academy** reloads your enrolled cards. If the word you want is missing, reveal the answer. Unparsed kanji can still be broken down.
+
+**Track** lists words recognized by Migaku. Pick the word from the sentence, check the reading, then tap **Track** with that word's name to confirm. Only this action sets Migaku's tracking flag. It leaves grades, known status and the card itself alone. Just opening the picker has no effect. If a save times out, check your tracked words in Migaku before retrying.
+
+**Migaku Mobile 2.0** applies Migaku's dark palette on the Study website. It isolates the app's automatic colour preference from phone changes and leaves saved theme and swipe settings alone. Use Migaku's own swipe option. If iOS Dark Mode still blanks the page, exclude study.migaku.com from any separate Safari darkening extension or temporarily switch iOS to Light and reload. The mobile palette stays dark even with iOS in Light.
 
 **Updating older ZIP installs** requires this import once. Older Mobile builds disabled updates, and the previous badge and stats used desktop downloads. The new [iPhone scripts](ios/) each check a small metadata file and download the portable build from this repository. Custom Stats follows the packaged version here. New upstream changes require another portable build. Keep automatic update checks enabled and allow automatic installation if desired. If raw.githubusercontent.com is blocked, import the latest ZIP again. A successful ZIP import alone does not test access to the update host.
 
@@ -34,7 +40,7 @@ Chrome does not allow Tampermonkey on another extension’s page. For AI alone, 
 
 For both shortcuts, open the player’s DevTools and go to **Sources → Snippets**. Create a snippet named **m**, copy [Migaku-Player-Shortcuts.txt](Migaku-Player-Shortcuts.txt) into it and save. Use **Ctrl+Enter** to run. For subsequent sessions use **F12**, focus DevTools, press **Ctrl+O**, type **!m** and press **Enter**. Keep the player tab open between videos. Run once per page load. Update the saved snippet manually when the file changes.
 
-The snippet uses the existing AI tab. When you select Kanji it requests individual characters from KanjiAPI. The Academy and notes link opens the Study preview when a Japanese Study tab is already open. The snippet never calls video controls. A console timeout for `mgk--ShowVideoUi` comes from Migaku’s video interface. If the controls work, no action is needed. If playback is affected, reload and test before starting the snippet.
+The snippet uses the existing AI tab. When you select Kanji it requests individual characters from KanjiAPI. Each kanji has its own Academy link. The snippet has no access to the private userscript cache. PopupExtended resolves the character in Study. Replace the saved snippet manually after updates. The snippet never calls video controls. A console timeout for `mgk--ShowVideoUi` comes from Migaku’s video interface. If the controls work, no action is needed. If playback is affected, reload and test before starting the snippet.
 
 ## Card Badge
 
@@ -50,13 +56,13 @@ The badge reads the active card ID and opens the local Migaku snapshot in a read
 
 ### Finding hard cards and leeches
 
-Open [Collection](https://study.migaku.com/collection/) or an individual deck, then select **Card stats** at the bottom right. The panel loads a read-only snapshot on demand. Search available words, readings, deck names or card IDs. Select a numeric column heading to sort, then select it again to reverse the order. The first sort on **Pass rate** shows the lowest percentages first. **Fails** starts with the highest count.
+Open [Collection](https://study.migaku.com/collection/) or an individual deck, then select **Card stats** above the bottom-right controls. The launcher hides while the native card overlay is open. The panel loads a read-only snapshot on demand. Search available words, readings, deck names or card IDs. Select a numeric column heading to sort, then select it again to reverse the order. The first sort on **Pass rate** shows the lowest percentages first. **Fails** starts with the highest count.
 
 - **All reviewed** includes cards with at least one graded attempt. For a useful shortlist, try **Min reviews** of 10 and **Max pass %** of 70.
 - **Hard** matches the badge's red dot. It uses up to ten recent attempts and requires at least five.
 - **Leeches** starts at eight lifetime failures. Edit **Min fails** to change the threshold. This filter is local to the panel and never tags or suspends cards.
 
-The panel normally shows the selected language and hides suspended cards. **Last 10** shows passes out of the available recent attempts. The other rates and counts cover all saved graded attempts, including retries. A daily first-try statistic can differ. Select a custom or unlocked course card title to open Migaku’s own viewer in the existing tab. Use the card’s Back control to return to the same search, filters, sort order, page and scroll position. This state lasts while the page is running. Use Migaku’s dictionary on the word you choose for manual tracking, or its own delete control and confirmation. No failure threshold changes a word or deletes a card. After a confirmed deletion Migaku may show a neighbouring card before you press Back. If Migaku's search module is unavailable, the panel uses local words or card IDs. Use **Refresh** after syncing.
+The panel normally shows the selected language and hides suspended cards. **Last 10** shows passes out of the available recent attempts. The other rates and counts cover all saved graded attempts, including retries. A daily first-try statistic can differ. Select a custom or unlocked course card title to open Migaku’s own viewer in the existing tab. If the search results lack lesson information, the script checks the exact course item and can open the course list in the same tab. Use the card’s Back control to return to the same search, filters, sort order, page and scroll position. This state lasts while the page is running. Use Migaku’s dictionary on the word you choose for manual tracking, or its own delete control and confirmation. No failure threshold changes a word or deletes a card. After a confirmed deletion Migaku may show a neighbouring card before you press Back. If Migaku's search module is unavailable, the panel uses local words or card IDs. Use **Refresh** after syncing.
 
 ## Kanji popup
 
@@ -64,13 +70,15 @@ Open [Migaku Study](https://study.migaku.com/) in Japanese and let your enrolled
 
 Open a Migaku dictionary popup and choose **漢**. Two shortcuts below the entry heading open the same kanji and AI sentence breakdown as the original row. The original buttons stay in their usual order. The AI shortcut is disabled when Migaku has no sentence breakdown for that entry. This works on supported web pages, including streaming sites where Migaku’s dictionary and Tampermonkey both run. Chrome’s built-in extension pages are outside Tampermonkey’s reach. Each distinct character gets its own source label. Available Academy stories take priority over cached dictionary results. Missing stories, unavailable courses and unknown kanji fall back to [KanjiAPI](https://kanjiapi.dev/). Click a character to open Jisho.
 
-The popup script runs on HTTP and HTTPS pages because Migaku dictionaries can appear on other websites. Course access runs only on study.migaku.com. A local Tampermonkey cache holds the plain-text stories and components for use across tabs. Clear this cache from the Study tab's Tampermonkey menu before switching accounts on a shared browser. A website may be able to read text displayed in its own popup. Only missing characters are sent to KanjiAPI. The public repository contains no course materials or user data.
+The popup script runs on HTTP and HTTPS pages because Migaku dictionaries can appear on other websites. Course access runs only on study.migaku.com. A local Tampermonkey cache holds the Academy card IDs, plain-text stories, components, personal mnemonics and Academy notes for use across tabs. Word-card notes stay on Study. Clear this cache from the Study tab's Tampermonkey menu before switching accounts on a shared browser. A website may be able to read text displayed in its own popup. Only missing characters are sent to KanjiAPI. The public repository contains no course materials or user data.
 
 ### Personal notes
 
-On Study, the **漢** tab looks up notes as you open it. Matching word-card notes appear above the kanji, with a separate label per card. Each unlocked Academy kanji can show its own note even without a story. Use **Add Academy note** or **Edit Academy note** to open the editor. **Save note** writes plain text to that card’s Notes field through Migaku. It preserves the separate story, checks for concurrent edits and will not save a blank note. Use Migaku’s own editor to keep rich text formatting or remove a note.
+On Study, the **漢** tab looks up notes as you open it. Matching word-card notes appear below the kanji, with a separate label per card. Each unlocked Academy kanji can show its own note even without a story. Use **Add Academy note** or **Edit Academy note** to open the editor. **Save note** writes plain text to that card’s Notes field through Migaku. It preserves the separate story, checks for concurrent edits and will not save a blank note. Use Migaku’s own editor to keep rich text formatting or remove a note.
 
-Personal notes are read on Study and excluded from the story cache. On other websites, choose **My notes in Migaku** with a Japanese Study tab already open. The preview can ask that tab to open the editor. Switch back to Study to save and refresh the preview afterward. Kanji outside your unlocked Academy courses still get the normal dictionary fallback. Refresh the Academy index when you enroll in new levels.
+On other websites, opening **漢** shows cached Academy notes and personal stories in a closed shadow root, separate from the page’s regular text. Use this on trusted sites. The link under each matched kanji opens that exact Academy card. For example, 閉店 has separate links for 閉 and 店 if both exist. The script never places note text in a link. With a Study tab already running, a single-card preview asks that tab for live notes and lets you open the note editor there without leaving your SRS session. When starting Study from a link, the script opens the card in Collection or its note dialog. A missing Academy entry still gets a dictionary breakdown.
+
+After updating, open Study in Japanese and use **Refresh Kanji Academy** in Tampermonkey or **Refresh Academy** in the mobile picker. Refresh again after editing notes in Migaku itself or enrolling in a new level. Reopen any old popup after the refresh.
 
 ### Word-card links
 

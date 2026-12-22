@@ -10,8 +10,7 @@ s="""// Migaku local player · popup shortcuts. Run as a DevTools Snippet in the
       location.pathname !== '/pages/player/index.html') return;
   if (document.documentElement.hasAttribute('data-mpkt-player')) return;
   document.documentElement.setAttribute('data-mpkt-player','1');
-  const VIEW_PATH = /^\\/collection\\/word-cards\\/?$/;
-""" + part('  const POPUP_SELECTOR','  // Kanji Academy is read') + part('  function lookupParams','  function owner()') + part('  function normalizeApiResponse','  function requestKanji')
+""" + part('  const POPUP_SELECTOR','  // Kanji Academy is read') + part('  function academyLink','  function directParams') + part('  function normalizeApiResponse','  function requestKanji')
 s+="""
   async function fetchKanjiRows(chars) {
     return Promise.all(chars.map(async character => {
@@ -34,11 +33,17 @@ s+="""
   }
 """
 s+=part('  function cleanText','    if (!rows.some(r => r.academy)')+'  }\n'
-s+=part('  function createReadingLine','  function noteBlock')
-s+=part('  async function showKanjiTab','    if (IS_STUDY && !nextCheck)')+'    const params = popupParams(entry,word);\n'
+s+=part('  function createReadingLine','  function popupParams')
+s+=part('  async function showKanjiTab','    if (IS_STUDY && !nextCheck)')
 s+=part('    const rows = await fetchKanjiRows(characters);','    if (lookup) {')
-s+=part('      const link = createElement(\'a\',\'MPKT__notesLink\'', '    }\n  }\n  function createKanjiTab').replace('      ','    ').replace('My notes in Migaku','Academy & my notes in Migaku')+'  }\n'
-s+=part('  function createKanjiTab','    registerWordOwner();')+part('    observeRoot(document);','  if (maybeWordViewer())')+'  start();\n})();\n'
+s+="""
+    for (const row of injectedPanel.querySelectorAll('.MPKT__row')) {
+      const ch = row.querySelector('.MPKT__character').textContent;
+      row.querySelector('.MPKT__content').append(academyLink(ch));
+    }
+  }
+"""
+s+=part('  function createKanjiTab','  // Mobile SRS')+part('  function start()','    registerWordOwner();')+part('    observeRoot(document);','  if (maybeWordViewer())')+'  start();\n})();\n'
 s=s.replace("  const pendingRequests = new Map();\n","")
 s=s.replace(part('    .MPKT__edit {','    .${INJECTED_TAB_CLASS}['),'').replace(part('    .MPKT__note {','    .MPKT__notesLink'),'')
 assert not any(x in s for x in ['GM_','CardMgr','IS_STUDY','readAcademy','innerHTML','eval(','append(channel)'])

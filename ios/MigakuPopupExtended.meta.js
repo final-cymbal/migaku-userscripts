@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.4.0
+// @version      0.5.0
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/ios/MigakuPopupExtended.meta.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/ios/MigakuPopupExtended.user.js
 // @author       sguadalupe
-// @description  Kanji and AI shortcuts above the dictionary, Academy stories and personal kanji and word notes.
+// @description  Kanji and AI shortcuts, Academy cards and notes, plus a Japanese mobile SRS word picker.
 // @license      GPL-3.0
 // @match        http://*/*
 // @match        https://*/*

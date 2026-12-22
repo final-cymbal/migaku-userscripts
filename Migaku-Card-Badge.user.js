@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Card Badge
 // @namespace    local.migaku.card-badge
-// @version      1.3.0
+// @version      1.4.0
 // @description  Show review history on card backs and find hard cards and leeches in Collection.
 // @icon         https://study.migaku.com/favicon.ico
 // @license      GPL-3.0
@@ -73,14 +73,15 @@
     function collectionIndex(db, lang) {
       const columns = table => new Set((db.exec('PRAGMA table_info(' + table + ')')[0]?.values || [])
         .map(row => String(row[1]).toLowerCase()));
-      const card = columns('card'), word = columns('CardWordRelation');
+      const card = columns('card'), word = columns('CardWordRelation'), deckColumns = columns('deck');
+      const courseDeck = deckColumns.has('learningmaterialid') ? 'COALESCE(d.learningMaterialId,0) != 0' : '0';
       const field = (name, fallback = "''") => card.has(name.toLowerCase()) ? 'c."' + name + '"' : fallback;
       const words = ['cardid','dictform'].every(key => word.has(key));
       const text = ['targetWord','primary','title','sentence','secondary','pronunciation']
         .filter(key => card.has(key.toLowerCase())).map(key => 'substr(' + field(key) + ',1,500)');
       const sql = `
         SELECT CAST(c.id AS TEXT), CAST(d.id AS TEXT), d.name, d.lang, ${field('suspended', '0')},
-               ${field('lessonId')}, ${words ? 'w.terms' : "''"}${text.length ? ',' + text.join(',') : ''}
+               ${field('relatedLessonId',field('lessonId'))}, ${courseDeck}, ${words ? 'w.terms' : "''"}${text.length ? ',' + text.join(',') : ''}
         FROM card c JOIN deck d ON d.id = c.deckId
         ${words ? `LEFT JOIN (
           SELECT cardId, substr(group_concat(dictForm ${word.has('secondary') ? "|| ' ' || COALESCE(secondary,'')" : ''}, ' · '),1,1000) AS terms
@@ -89,8 +90,8 @@
         WHERE c.del = 0 AND d.del = 0 AND ${field('seedDel','0')} = 0
           AND (? = '' OR d.lang = ?)`;
       const result = db.exec(sql, [lang, lang])[0]?.values || [];
-      return new Map(result.map(([id, deck, name, language, suspended, lesson, terms, ...fields]) =>
-        [id, { deck, name, language, suspended:!!suspended, course:!!lesson, lesson,
+      return new Map(result.map(([id, deck, name, language, suspended, lesson, course, terms, ...fields]) =>
+        [id, { deck, name, language, suspended:!!suspended, course:!!course || !!Number(lesson), lesson:Number(lesson) || null,
           terms:terms || '', fields:fields.filter(f => typeof f === 'string' && f.trim()) }]));
     }
 
@@ -337,17 +338,70 @@
   // Optional title enrichment uses the same already-loaded module as Collection.
   // Never send card contents to a remote service. SQL-only results stay usable
   // if the site changes its search interface or disallows page scripts.
+  // Run only inside the active app. Safari may have dropped the initial
+  // resource timing entries by the time a user opens a long study session.
+  async function studyModule() {
+    if (location.origin !== 'https://study.migaku.com') return;
+    const valid = /^https:\/\/study\.migaku\.com\/assets\/ApiWeb-[\w-]+\.js$/;
+    const links = Array.from(document.querySelectorAll('link[rel="modulepreload"]'), el => el.href);
+    const url = [...(performance.getEntriesByType?.('resource') || []).map(e => e.name),...links]
+      .reverse().find(x => valid.test(x));
+    if (url) return url;
+    // Use the import table of this page's own hashed build, never a hard-coded release.
+    const main = Array.from(document.scripts, s => s.src).find(x =>
+      /^https:\/\/study\.migaku\.com\/assets\/index-[\w-]+\.js$/.test(x));
+    if (!main) return;
+    const response = await fetch(main,{cache:'force-cache',mode:'same-origin',redirect:'error'});
+    if (!response.ok || !response.body) return;
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let prefix = '';
+    try {
+      while (prefix.length < 16384) {
+        const {value,done} = await reader.read();
+        if (done) break;
+        prefix += decoder.decode(value.subarray(0,16384),{stream:true});
+        const asset = prefix.match(/['"](?:\.\/|\/?assets\/)(ApiWeb-[\w-]+\.js)['"]/);
+        if (asset) return new URL(asset[1],main).href;
+      }
+    } finally { reader.cancel().catch(() => {}); }
+  }
+  function studyScript(action) {
+    return '(()=>{' + studyModule.toString() + ';(' + action.toString() + ')(document.currentScript)})()';
+  }
+
   async function collectionTitles(channel) {
     const send = rows => channel.dispatchEvent(new CustomEvent('mgk-titles', {detail:JSON.stringify(rows)}));
     try {
-      const paths = [...performance.getEntriesByType('resource').map(e => e.name),
-                     ...Array.from(document.querySelectorAll('link[rel="modulepreload"]'), el => el.href)];
-      const url = paths.reverse().find(x => /^https:\/\/study\.migaku\.com\/assets\/ApiWeb-[\w-]+\.js$/.test(x));
+      const url = await studyModule();
       if (!url || !document.getElementById('app')?.__vue_app__) return;
       const {default: api} = await import(url);
       const lang = channel.dataset.lang;
       const user = document.getElementById('app').__vue_app__.config?.globalProperties?.$pinia?._s?.get('user');
       const one = channel.dataset.cardId;
+      if (one && channel.dataset.course === 'yes') {
+        // A course row in Search can lack a lesson. Use the same deck summary
+        // as Course Details, matching the exact ID even outside the loaded page.
+        const deck = Number(channel.dataset.deck);
+        try {
+          const items = await api.DeckMgr_getCourseItemsSummary({id:deck});
+          let lesson, locked;
+          for (const row of items || []) {
+            if (row.isLesson || row.lesson) {
+              lesson = row.lesson?.id ?? row.id;
+              locked = row.isLocked || row.lesson?.isLocked;
+              continue;
+            }
+            const c = row.card;
+            if (String(c?.id ?? c?.cardId) !== one || (c.deckId != null && Number(c.deckId) !== deck)) continue;
+            const related = c.relatedLessonId || c.lessonId || row.lessonIdForCard || lesson;
+            if (row.isLocked || c.isLocked || (related === lesson && locked) || c.del || c.seedDel)
+              return send([[one,true,null,null,deck]]);
+            if (related && (c.isLocked === false || c.isLocked === 0 || c.isSample || user?.isFreeTrial === false)) {
+              return send([[one,true,[c.title,c.subtitle].filter(x=>typeof x==='string'),related,deck]]);
+            }
+          }
+        } catch { /* Older builds may only support exact card searches. */ }
+      }
       const limit = 500;
       for (let offset = 0; offset < 100000 && !channel.dataset.stop; offset += limit) {
         const hits = await api.CardMgr_search({query:'', queryField:'', kind:one ? 'CARD_IDS' : 'ALL',
@@ -358,17 +412,19 @@
         for (const hit of hits) {
           const c = hit?.card;
           if (!c || !['CustomCard','CourseCard'].includes(hit.type)) continue;
+          const cid = String(c.cardId ?? c.id);
+          if (one && cid !== one) continue;
           const course = hit.type === 'CourseCard';
           // Mirror Collection's sample/free-trial check. An unknown access state
           // is not sufficient to open a non-sample course item.
           const allowed = c.isSample || (!user?.isFreeTrial &&
             (c.isLocked === false || c.isLocked === 0 || (user?.isFreeTrial === false && user.subscriptionTierInitialized !== false)));
           if (hit.isLocked || c.isLocked || (course && !allowed)) {
-            rows.push([String(c.cardId),course,null]);
+            rows.push([cid,course,null,null,c.deckId]);
             continue;
           }
           const values = [c.targetWord, c.primary, c.secondary].filter(v => typeof v === 'string').map(v => v.slice(0,500));
-          rows.push([String(c.cardId), course, values, c.relatedLessonId, c.deckId]);
+          rows.push([cid,course,values,c.relatedLessonId || c.lessonId,c.deckId]);
         }
         send(rows);
         if (one || hits.length < limit) return;
@@ -390,7 +446,8 @@
       button[aria-pressed=true]{border-color:#a29aff}
       button:disabled{opacity:.42;cursor:default}
       :focus-visible{outline:2px solid #b8acff;outline-offset:1px}
-      #launch{position:fixed;right:22px;bottom:24px;z-index:1020;border-radius:30px;padding:10px 17px;
+      #launch[hidden]{display:none!important}
+      #launch{position:fixed;right:22px;bottom:88px;z-index:1020;border-radius:30px;padding:10px 17px;
         background:#242548;box-shadow:0 6px 20px #0005;color:#fff;display:flex;align-items:center;gap:8px}
       svg{color:#61e5c4}
       dialog{background:#161733;color:inherit;border:1px solid #3b3e67;border-radius:20px;
@@ -429,7 +486,7 @@
       @media(max-width:680px){
         header,.filters,footer{padding-inline:12px}
         header{padding-top:10px}h2{font-size:18px}
-        #launch{bottom:76px;right:12px}button,select,input{padding:6px 9px}
+        #launch{bottom:calc(120px + env(safe-area-inset-bottom,0px));right:12px}button,select,input{padding:6px 9px}
         .filters,.row{gap:7px}td,th{padding:8px}td:first-child,th:first-child{padding-left:12px}
         td:first-child{min-width:142px;max-width:160px}td .open-card{font-size:14px}
         input[type=number]{width:59px}footer{padding-block:9px}
@@ -514,7 +571,7 @@
       } catch { /* Keep the SQL labels. */ }
     });
     try {
-      channel.textContent = '(' + collectionTitles.toString() + ')(document.currentScript)';
+      channel.textContent = studyScript(collectionTitles);
       document.head.append(channel);
     } catch { /* Optional integration. */ }
     finally { channel.remove(); }
@@ -616,9 +673,11 @@
     // The title scan may still be paging through a large deck.
     return new Promise(resolve => {
       const channel = document.createElement('script');
-      const timer = setTimeout(resolve,2500);
+      const timer = setTimeout(resolve,7000);
       channel.dataset.lang = session.lang;
       channel.dataset.cardId = item.id;
+      channel.dataset.course = item.meta.course ? 'yes' : 'no';
+      channel.dataset.deck = item.meta.deck;
       channel.addEventListener('mgk-titles', e => {
         clearTimeout(timer);
         try {
@@ -627,7 +686,7 @@
         } catch { /* Leave existing labels intact. */ } finally { resolve(); }
       },{once:true});
       try {
-        channel.textContent = '(' + collectionTitles.toString() + ')(document.currentScript)';
+        channel.textContent = studyScript(collectionTitles);
         document.head.append(channel);
       } catch { clearTimeout(timer); resolve(); }
       finally { channel.remove(); }
@@ -640,8 +699,15 @@
     clearTimeout(v.timer);
     v.unsubscribe?.();
   }
-  function returnToStats(error = '') {
+  async function returnToStats(error = '') {
     const v = visit;
+    if (!v || v.returning) return;
+    v.returning = true;
+    if (v.via && location.pathname.replace(/\/$/,'') === v.via && location.pathname !== v.session.path) {
+      try { await v.router.replace(v.original); } catch { /* Restore controls on the current Collection route. */ }
+      if (visit !== v) return;
+      v.session.path = lastDeck = location.pathname;
+    }
     endVisit();
     if (!v || active !== v.session) return;
     if (v.removed.size) v.session.items = v.session.items.filter(item => !v.removed.has(item.id));
@@ -666,44 +732,68 @@
     try {
       const props = page.document.getElementById('app')?.__vue_app__?.config?.globalProperties;
       const list = props?.$pinia?._s?.get('list');
-      const native = list?.data?.find(c => !c.isLesson && c.id === id && c.deckId === deckId);
-      if (!native && (!item.meta.available || (item.meta.course && !item.meta.lesson))) {
+      const native = list?.data?.find(c => !c.isLesson && Number(c.id) === id && Number(c.deckId) === deckId);
+      if (native?.isLmCard) item.meta.course = true;
+      if ((!native && !item.meta.available) || (item.meta.course && !native?.lessonIdForCard && !item.meta.lesson)) {
         notice('Finding the card in Migaku…');
         await lookupOne(session,item);
       }
       if (!dialog.open || session !== active || session.path !== location.pathname) return;
       const course = native?.isLmCard ?? item.meta.course;
-      const lesson = native?.lessonIdForCard ?? item.meta.lesson;
+      const lesson = Number(native?.lessonIdForCard || item.meta.lesson);
       if (native?.isLocked || (!native && item.meta.available === false))
         return notice('Migaku has not made this card available. Check access and refresh.');
-      if (course && (!list?.onClickCard || list.isInitialized === false || !lesson || (!native && !item.meta.available)))
-        return notice('The course or lesson is unavailable. Finish syncing in Collection and press Refresh.');
-      if (!course && !props?.$router?.push) return notice('Wait for Collection to finish loading and try again.');
+      const viaDeck = course && (!list?.onClickCard || list.isInitialized === false ||
+        !Number.isSafeInteger(lesson) || !lesson || (!native && !item.meta.available));
+      if ((!course || viaDeck) && !props?.$router?.push) return notice('Wait for Collection to finish loading and try again.');
       notice();
       const v = visit = {session, id:item.id, list, removed:new Set(), entered:false,
+        router:props?.$router, original:location.pathname + location.search + location.hash,
+        via:viaDeck ? '/collection/course/' + deckId : '',
         left:find('.list').scrollLeft, top:find('.list').scrollTop, outer:dialog.scrollTop};
       // Migaku reports confirmed deletes, including when it advances to a neighbour.
-      v.unsubscribe = list?.$onAction?.(({name,args}) => {
+      const watchDelete = store => store?.$onAction?.(({name,args}) => {
         if (name === 'setJustDeleted' && Array.isArray(args[0])) {
           for (const n of args[0]) v.removed.add(String(n));
         }
       },true);
+      v.unsubscribe = watchDelete(list);
       dialog.close();
       finder.remove();
-      v.timer = setTimeout(() => {
-        if (visit !== v || !checkVisit()) return;
-        if (visit === v && !v.entered) returnToStats('Migaku could not open this card. Refresh and retry.');
-      },4500);
-      if (course) {
-        const card = native || page.JSON.parse(JSON.stringify({
-          id, deckId, isLmCard:true, isLesson:false, isLocked:!item.meta.available, lessonIdForCard:lesson
+      if (viaDeck) {
+        // Let Migaku mount its own course list before asking for the card.
+        // Keep the finder session in memory throughout the round trip.
+        if (location.pathname.replace(/\/$/,'') !== v.via) await v.router.replace(v.via);
+        const until = Date.now()+7500;
+        while (visit === v && Date.now() < until) {
+          const store = props.$pinia?._s?.get('list');
+          const row = store?.data?.find(c => !c.isLesson && c.isLmCard &&
+            Number(c.id) === id && Number(c.deckId) === deckId);
+          if (row?.isLocked) return returnToStats('This card is locked in Migaku.');
+          if (store?.isInitialized && store.onClickCard && row?.lessonIdForCard) {
+            v.unsubscribe?.();
+            v.list = store;
+            v.unsubscribe = watchDelete(store);
+            store.onClickCard(row,location.pathname);
+            break;
+          }
+          await new Promise(resolve => setTimeout(resolve,100));
+        }
+      } else if (course) {
+        const card = native?.lessonIdForCard ? native : page.JSON.parse(JSON.stringify({
+          id, deckId, isLmCard:true, isLesson:false, isLocked:false, lessonIdForCard:lesson
         }));
         list.onClickCard(card,session.path);
       } else {
         const query = new URLSearchParams({originPath:session.path,deckId:item.meta.deck});
         await props.$router.push('/card/' + item.id + '?' + query);
       }
-      if (visit === v) checkVisit();
+      if (visit === v) {
+        checkVisit();
+        v.timer = setTimeout(() => {
+          if (visit === v && !v.entered) returnToStats('Migaku could not load card #' + v.id + ' in this deck.');
+        },viaDeck ? 250 : 4500);
+      }
       schedule();
     } catch {
       const message = 'Could not open this card. Refresh the list and retry.';
@@ -717,13 +807,14 @@
     const path = location.pathname;
     const inCard = /^\/card(?:-edit(?:-mobile)?)?\/-?\d+\/?$/.test(path);
     const origin = path.replace(/\/$/,'') === v.session.path.replace(/\/$/,'');
-    if (!origin && !inCard) { reset(); return false; }
+    if (v.returning) return true;
+    if (!origin && !inCard && path.replace(/\/$/,'') !== v.via) { reset(); return false; }
     if (inCard || v.list?.isShowOverlay || v.list?.currentCardDetail?.cardId) {
       v.entered = true;
       return true;
     }
     if (v.entered) {
-      v.session.path = lastDeck = path;
+      if (!v.via) v.session.path = lastDeck = path;
       if (selectedLanguage() && selectedLanguage() !== v.session.lang) { reset(); return false; }
       returnToStats();
     }
@@ -854,6 +945,10 @@
     queued = false;
     if (checkVisit()) return;
     if (/^\/collection(?:\/(?:deck|course)\/[^/]+)?\/?$/.test(location.pathname)) {
+      try {
+        const list = page.document.getElementById('app')?.__vue_app__?.config?.globalProperties?.$pinia?._s?.get('list');
+        find('#launch').hidden = !!(list?.isShowOverlay || list?.currentCardDetail?.cardId);
+      } catch { find('#launch').hidden = false; }
       const lang = selectedLanguage();
       if (active && (!active.collection || active.path !== location.pathname || (lang && active.lang !== lang))) reset();
       if (!finder.isConnected) document.body.append(finder);

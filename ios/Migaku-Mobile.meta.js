@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Migaku Mobile
 // @namespace    local.migaku.mobile
-// @version      1.1.0
-// @description  iPhone appearance controls and Migaku's own swipe-to-answer mode.
+// @version      2.0.0
+// @description  Keep Migaku in its dark palette independently of the phone’s appearance.
 // @license      GPL-3.0
 // @match        https://study.migaku.com/*
 // @noframes
