@@ -4,6 +4,7 @@
 const forecastDaysAhead = 14;
 const paceDays = 14;
 const sampleDays = 28;
+const minimumStarts = 14;
 // Cards already scheduled a week from now rarely have a one-day interval.
 // Match them to past study gaps of a similar length before estimating returns.
 const gaps = [1, 3, 7, 19, Infinity];
@@ -28,7 +29,7 @@ function readForecast(db, language, deckId, date, today) {
       AND r.del = 0 AND r.type IN (0,1,2) AND r.day BETWEEN ? AND ?
       GROUP BY r.cardId, r.day ORDER BY r.cardId, r.day`,
       today - sampleDays - forecastDaysAhead - gaps.at(-2), today);
-    // Keep unstudied additions separate from actual starts (including Academy).
+    // Count created cards separately from actual starts (including Academy).
     const [[added]] = query(`SELECT COUNT(*) FROM card c ${filter}
       AND (c.lessonId IS NULL OR c.lessonId = '') AND c.created >= ? AND c.created < ?`,
       boundary(-paceDays), boundary(0));
@@ -38,7 +39,21 @@ function readForecast(db, language, deckId, date, today) {
       GROUP BY c.balancedDue, c.interval`, today + forecastDaysAhead)) {
       scheduled[gapGroup(interval)][Math.max(0, due - today)] += count;
     }
-    return fitForecast(days, today, added, scheduled);
+    // During a break from new cards, recent introductions may provide no
+    // evidence about returns. Sample older first studies with complete follow-up,
+    // outside the recent window. Never add them to the current starting pace.
+    const olderStarts = () => query(`WITH starts AS (
+        SELECT r.cardId, MIN(r.day) AS firstDay
+        FROM review r JOIN card c ON c.id = r.cardId ${filter}
+        AND r.type = 0 AND r.del = 0 AND r.day BETWEEN ? AND ?
+        GROUP BY r.cardId ORDER BY firstDay DESC, r.cardId DESC LIMIT 200
+      )
+      SELECT r.day - s.firstDay, COUNT(DISTINCT r.cardId), COUNT(*)
+      FROM review r JOIN starts s ON s.cardId = r.cardId
+      WHERE r.del = 0 AND r.type IN (0,1,2) AND r.day BETWEEN s.firstDay AND s.firstDay + ?
+      GROUP BY 1 ORDER BY 1`,
+      today - 180, today - sampleDays - forecastDaysAhead - 1, forecastDaysAhead);
+    return fitForecast(days, today, added, scheduled, olderStarts);
   } catch (error) {
     logger.warn("Cards Due forecast unavailable", error);
     return null; // Never hide the original scheduled chart on a schema change.
@@ -48,7 +63,7 @@ function readForecast(db, language, deckId, date, today) {
 // Measure the chance of seeing the same card on each subsequent day, not
 // merely its next interval. Only originally scheduled cards and new starts
 // seed a forecast. A predicted return must never seed another return.
-function fitForecast(days, today, added, scheduled) {
+function fitForecast(days, today, added, scheduled, olderStarts) {
   const cohort = () => ({ recent: 0, seen: series(), cards: series(), reviews: series() });
   const groups = gaps.map(() => [cohort(), cohort()]); // fail, pass
   const fresh = cohort();
@@ -104,8 +119,24 @@ function fitForecast(days, today, added, scheduled) {
       }
     }
   }
+  let usedOlder = false;
+  if (olderStarts && (added || fresh.recent) && fresh.seen.slice(1, n + 1).some(v => v < minimumStarts)) {
+    const older = olderStarts();
+    const starts = older[0]?.[1] || 0; // At lag zero every introduction is present.
+    if (starts) {
+      for (let lag = 0; lag <= n; lag++) {
+        if (fresh.seen[lag] >= minimumStarts) continue;
+        const row = older.find(([offset]) => offset === lag);
+        fresh.seen[lag] += starts;
+        fresh.cards[lag] += row?.[1] || 0;
+        fresh.reviews[lag] += row?.[2] || 0;
+        usedOlder = true;
+      }
+    }
+  }
+  const sparseStarts = fresh.seen.slice(1, n + 1).some(v => v < minimumStarts);
   return {
-    pass, started: fresh.recent / paceDays, added: added / paceDays, startedToday,
+    pass, usedOlder, sparseStarts, started: fresh.recent / paceDays, added: added / paceDays, startedToday,
     cards: cards.slice(0, n + 1), reviews: reviews.slice(0, n + 1),
     newCards: fresh.cards.map((v, i) => i ? v / (fresh.seen[i] || 1) : 1),
     newReviews: fresh.reviews.map((v, i) => v / (fresh.seen[i] || 1) || (i ? 0 : 1))

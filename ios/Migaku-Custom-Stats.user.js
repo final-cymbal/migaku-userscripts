@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Custom Stats
 // @namespace    http://tampermonkey.net/
-// @version      0.4.0
+// @version      0.4.1
 // @author       sguadalupe
 // @description  More stats for Migaku Memory.
 // @license      GPL-3.0
@@ -17,7 +17,7 @@
 // Original Migaku Custom Stats 0.3.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Original script: https://greasyfork.org/scripts/532595
 // Upstream source: https://github.com/SebastianGuadalupe/MigakuStats
-// Modified by final-cymbal on 2026-12-23 for offline dependencies, shared updates, compact mobile layout and review forecasts.
+// Modified by final-cymbal on 2026-12-24 for offline dependencies, shared updates, compact layout, deck filters and forecasts.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
 // Source and build instructions: https://github.com/final-cymbal/migaku-userscripts
@@ -4511,11 +4511,154 @@ line.match(/(\w+\.vue[?:])/)
     }
   }
   const STORAGE_KEY$9 = "migaku-app";
+  // SPDX-License-Identifier: GPL-3.0-only
+  // Keep Stats preferences separate from Card Stats. An explicit single-deck
+  // choice stays single. For a checklist, new decks are included by default.
+  function useStatsDecks(language, available) {
+    const all = APP_SETTINGS.DEFAULT_DECK_ID;
+    const choice = vue.ref(all);
+    const decks = vue.computed(() => available.value.filter(d => d.lang === language.value && d.id !== all));
+    const included = vue.computed(() => {
+      const wanted = choice.value;
+      const skipped = new Set(Array.isArray(wanted) ? wanted : []);
+      const ids = decks.value.map(d => d.id);
+      const keep = ids.filter(id => Array.isArray(wanted) ? !skipped.has(id) : wanted === all || id === wanted);
+      return keep.length ? keep : ids; // A previously selected deck may have been deleted.
+    });
+    // Each existing prepared query still binds one value. A single set of IDs
+    // lets SQL aggregate across decks and deduplicate words shared by cards.
+    const selectedDeckId = vue.computed(() =>
+      included.value.length === decks.value.length ? all : JSON.stringify(included.value));
+    const key = () => "migaku-stats-decks:v1:" + language.value;
+    function restoreDecks(previous = all) {
+      let saved;
+      try { saved = JSON.parse(localStorage.getItem(key())); } catch {}
+      const valid = Array.isArray(saved) ? saved.every(id => typeof id === "string") : typeof saved === "string";
+      choice.value = valid ? saved : String(previous || all);
+      if (!valid && language.value && choice.value !== all) saveSetting(key(), JSON.stringify(choice.value));
+    }
+    function applyDecks(ids, only) {
+      if (!ids.size) return;
+      const skipped = decks.value.map(d => d.id).filter(id => !ids.has(id));
+      choice.value = only && ids.size === 1 ? [...ids][0] : skipped.length ? skipped : all;
+      saveSetting(key(), JSON.stringify(choice.value));
+    }
+    return { decks, included, selectedDeckId, restoreDecks, applyDecks };
+  }
+
+  // The native dialog sits above the grid and traps focus. Only its list
+  // scrolls, even with the iOS keyboard open. Changes stay local until Apply.
+  function useStatsDeckPicker(store) {
+    const label = vue.computed(() => {
+      const count = store.included.length;
+      return count === store.decks.length ? "Decks" : `Decks · ${count}/${store.decks.length}`;
+    });
+    let active;
+    const close = () => active?.close();
+    vue.onBeforeUnmount(close);
+    vue.watch(() => store.language, close);
+    function open() {
+      if (active || !store.decks.length) return;
+      const dialog = active = document.createElement("dialog");
+      dialog.className = "MCS__decks";
+      dialog.setAttribute("aria-labelledby", "mcs-decks-title");
+      dialog.dataset.theme = store.theme;
+      dialog.innerHTML = `<header><strong id="mcs-decks-title">Choose decks</strong>
+          <button type="button" autofocus>Select all</button></header>
+        <input type="search" aria-label="Find a deck" placeholder="Find a deck" autocomplete="off">
+        <div class="MCS__deckList" role="group" aria-label="Decks to include"></div>
+        <footer><output></output><button type="button">Cancel</button><button type="button">Apply</button></footer>`;
+      const [all, cancel, apply] = dialog.querySelectorAll("button");
+      const list = dialog.querySelector(".MCS__deckList");
+      const search = dialog.querySelector("input");
+      const count = dialog.querySelector("output");
+      const ids = new Set(store.included);
+      const decks = store.decks;
+      const rows = [];
+      let only = false, changed = false;
+      function update() {
+        count.textContent = `${ids.size} / ${decks.length} selected`;
+        apply.disabled = !ids.size;
+      }
+      function select(id) {
+        changed = true;
+        only = id !== undefined;
+        ids.clear();
+        for (const {box} of rows) {
+          box.checked = !only || id === box.value;
+          if (box.checked) ids.add(box.value);
+        }
+        update();
+      }
+      for (const {id, name} of decks) {
+        const row = document.createElement("div");
+        const label = document.createElement("label");
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.value = id;
+        box.checked = ids.has(id);
+        box.onchange = () => {
+          changed = true;
+          only = false;
+          if (box.checked) ids.add(id);
+          else ids.delete(id);
+          update();
+        };
+        label.append(box, name);
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Only";
+        button.setAttribute("aria-label", "Only " + name);
+        button.onclick = () => select(id);
+        row.append(label, button);
+        list.append(row);
+        rows.push({row, box, text: name.toLowerCase()});
+      }
+      const empty = document.createElement("p");
+      empty.textContent = "No matching decks";
+      empty.hidden = true;
+      list.append(empty);
+      search.hidden = decks.length < 8;
+      search.oninput = () => {
+        const term = search.value.trim().toLowerCase();
+        for (const {row, text} of rows) row.hidden = !text.includes(term);
+        empty.hidden = rows.some(({row}) => !row.hidden);
+        list.scrollTop = 0;
+      };
+      all.onclick = () => select();
+      cancel.onclick = close;
+      apply.onclick = () => {
+        if (changed && decks === store.decks) store.applyDecks(ids, only);
+        close();
+      };
+      dialog.onkeydown = e => e.stopPropagation();
+      const viewport = window.visualViewport;
+      function resize() {
+        if (!viewport) return;
+        dialog.style.setProperty("--deck-height", viewport.height + "px");
+        dialog.style.setProperty("--deck-top", viewport.offsetTop + "px");
+      }
+      dialog.onclose = () => {
+        viewport?.removeEventListener("resize", resize);
+        viewport?.removeEventListener("scroll", resize);
+        dialog.remove();
+        active = null;
+      };
+      viewport?.addEventListener("resize", resize);
+      viewport?.addEventListener("scroll", resize);
+      update();
+      resize();
+      document.body.append(dialog);
+      dialog.showModal();
+    }
+    return { label, open };
+  }
+
   const useAppStore = pinia.defineStore("app", () => {
     const language = vue.ref(null);
     const theme = vue.ref(null);
     const availableDecks = vue.ref([{ id: APP_SETTINGS.DEFAULT_DECK_ID, name: "All decks", lang: "all" }]);
-    const selectedDeckId = vue.ref(APP_SETTINGS.DEFAULT_DECK_ID);
+    const { selectedDeckId, decks, included, applyDecks, restoreDecks } = useStatsDecks(language, availableDecks);
     const componentHash = vue.ref(null);
     function loadFromStorage() {
       try {
@@ -4524,7 +4667,7 @@ line.match(/(\w+\.vue[?:])/)
           const data = JSON.parse(stored);
           if (data.language) language.value = data.language;
           if (["light", "dark"].includes(data.theme)) theme.value = data.theme;
-          if (data.selectedDeckId) selectedDeckId.value = data.selectedDeckId;
+          restoreDecks(data.selectedDeckId);
         }
       } catch (error) {
         console.error("Failed to load app state from localStorage:", error);
@@ -4535,7 +4678,6 @@ line.match(/(\w+\.vue[?:])/)
         const data = {
           language: language.value,
           theme: theme.value,
-          selectedDeckId: selectedDeckId.value,
           componentHash: componentHash.value
         };
         saveSetting(STORAGE_KEY$9, JSON.stringify(data));
@@ -4545,24 +4687,18 @@ line.match(/(\w+\.vue[?:])/)
     }
     vue.watch([language, theme, selectedDeckId, componentHash], saveToStorage);
     function setLanguage(newLanguage) {
-      if (language.value !== newLanguage) resetDeckSelection();
+      if (language.value === newLanguage) return;
       language.value = newLanguage;
+      restoreDecks();
     }
     function setTheme(newTheme) {
       theme.value = newTheme === "light" ? "light" : "dark";
     }
-    function setSelectedDeckId(newDeckId) {
-      selectedDeckId.value = newDeckId;
-    }
     function setAvailableDecks(newAvailableDecks) {
       availableDecks.value = newAvailableDecks;
-      if (!newAvailableDecks.some((deck) => deck.id === selectedDeckId.value && (deck.lang === language.value || deck.lang === "all"))) resetDeckSelection();
     }
     function setComponentHash(hash) {
       componentHash.value = hash;
-    }
-    function resetDeckSelection() {
-      selectedDeckId.value = APP_SETTINGS.DEFAULT_DECK_ID;
     }
     return {
       language,
@@ -4572,10 +4708,9 @@ line.match(/(\w+\.vue[?:])/)
       componentHash,
       setLanguage,
       setTheme,
-      setSelectedDeckId,
+      decks, included, applyDecks,
       setAvailableDecks,
       setComponentHash,
-      resetDeckSelection,
       loadFromStorage
     };
   });
@@ -4784,14 +4919,24 @@ line.match(/(\w+\.vue[?:])/)
       AND w.language = cwr.language
     JOIN card c ON cwr.cardId = c.id
     JOIN deck d ON c.deckId = d.id
-    WHERE w.language = ? AND w.del = 0 AND d.id = ? AND c.del = 0 AND cwr.del = 0 AND d.del = 0
+    WHERE w.language = ? AND w.del = 0 AND d.id IN (SELECT value FROM json_each(?)) AND c.del = 0 AND cwr.del = 0 AND d.del = 0
   ) as w`;
+  const DECK_WORDS_BY_STATUS = `SELECT DISTINCT w.dictForm, w.secondary, w.partOfSpeech, w.knownStatus
+    FROM WordList w
+    JOIN CardWordRelation cwr
+      ON w.dictForm = cwr.dictForm
+      AND w.secondary = cwr.secondary
+      AND w.partOfSpeech = cwr.partOfSpeech
+      AND w.language = cwr.language
+    JOIN card c ON cwr.cardId = c.id
+    JOIN deck d ON c.deckId = d.id
+    WHERE w.language = ? AND w.del = 0 AND d.id IN (SELECT value FROM json_each(?)) AND c.del = 0 AND cwr.del = 0 AND d.del = 0 AND w.knownStatus = ?`;
   const WORDS_BY_STATUS_QUERY = `
   SELECT dictForm
   FROM WordList
   WHERE language = ? AND knownStatus = ? AND del = 0`;
   const DECKS_QUERY = `
-  SELECT id, name, lang 
+  SELECT CAST(id AS TEXT), name, lang 
   FROM deck 
   WHERE del = 0
   ORDER BY name;`;
@@ -4983,7 +5128,7 @@ line.match(/(\w+\.vue[?:])/)
     AND wh.language = cwr.language
   JOIN card c ON cwr.cardId = c.id
   JOIN deck d ON c.deckId = d.id
-  WHERE wh.language = ? AND wh.day >= ? AND wh.del = 0 AND d.id = ? AND c.del = 0 AND cwr.del = 0 AND d.del = 0
+  WHERE wh.language = ? AND wh.day >= ? AND wh.del = 0 AND d.id IN (SELECT value FROM json_each(?)) AND c.del = 0 AND cwr.del = 0 AND d.del = 0
   ORDER BY wh.day ASC, wh.dictForm, wh.secondary, wh.partOfSpeech`;
   const dbState = {
     sql: null,
@@ -5201,6 +5346,10 @@ line.match(/(\w+\.vue[?:])/)
     }
   }
   async function fetchCharacterStats(language) {
+    const deck = useAppStore().selectedDeckId;
+    const wordsByStatus = (db, status) => deck === APP_SETTINGS.DEFAULT_DECK_ID
+      ? db.exec(WORDS_BY_STATUS_QUERY, [language, status])
+      : db.exec(DECK_WORDS_BY_STATUS, [language, deck, status]);
     try {
       const db = await loadDatabase();
       if (!db) {
@@ -5210,7 +5359,7 @@ line.match(/(\w+\.vue[?:])/)
       logger.debug(`Fetching character stats for language: ${language}`);
       const knownCharactersSet = new Set();
       const learningCharactersSet = new Set();
-      const knownResults = db.exec(WORDS_BY_STATUS_QUERY, [language, CHARACTER_STATS.CHARACTER_STATUS.KNOWN]);
+      const knownResults = wordsByStatus(db, CHARACTER_STATS.CHARACTER_STATUS.KNOWN);
       if (knownResults.length > 0 && knownResults[0].values.length > 0) {
         logger.debug("Known words count:", knownResults[0].values.length);
         knownResults[0].values.forEach((row) => {
@@ -5222,7 +5371,7 @@ line.match(/(\w+\.vue[?:])/)
           }
         });
       }
-      const learningResults = db.exec(WORDS_BY_STATUS_QUERY, [language, CHARACTER_STATS.CHARACTER_STATUS.LEARNING]);
+      const learningResults = wordsByStatus(db, CHARACTER_STATS.CHARACTER_STATUS.LEARNING);
       if (learningResults.length > 0 && learningResults[0].values.length > 0) {
         logger.debug("Learning words count:", learningResults[0].values.length);
         learningResults[0].values.forEach((row) => {
@@ -5249,6 +5398,7 @@ line.match(/(\w+\.vue[?:])/)
   const forecastDaysAhead = 14;
   const paceDays = 14;
   const sampleDays = 28;
+  const minimumStarts = 14;
   // Cards already scheduled a week from now rarely have a one-day interval.
   // Match them to past study gaps of a similar length before estimating returns.
   const gaps = [1, 3, 7, 19, Infinity];
@@ -5259,7 +5409,7 @@ line.match(/(\w+\.vue[?:])/)
     const all = deckId === APP_SETTINGS.DEFAULT_DECK_ID;
     const filter = `JOIN deck d ON d.id = c.deckId
       WHERE d.lang = ? AND d.del = 0 AND c.del = 0 AND c.seedDel = 0 AND c.suspended = 0
-      ${all ? '' : 'AND c.deckId = ?'}`;
+      ${all ? '' : 'AND c.deckId IN (SELECT value FROM json_each(?))'}`;
     const query = (sql, ...args) =>
       db.exec(sql, [language, ...(all ? [] : [deckId]), ...args])[0]?.values || [];
     const boundary = offset => {
@@ -5273,7 +5423,7 @@ line.match(/(\w+\.vue[?:])/)
         AND r.del = 0 AND r.type IN (0,1,2) AND r.day BETWEEN ? AND ?
         GROUP BY r.cardId, r.day ORDER BY r.cardId, r.day`,
         today - sampleDays - forecastDaysAhead - gaps.at(-2), today);
-      // Keep unstudied additions separate from actual starts (including Academy).
+      // Count created cards separately from actual starts (including Academy).
       const [[added]] = query(`SELECT COUNT(*) FROM card c ${filter}
         AND (c.lessonId IS NULL OR c.lessonId = '') AND c.created >= ? AND c.created < ?`,
         boundary(-paceDays), boundary(0));
@@ -5283,7 +5433,21 @@ line.match(/(\w+\.vue[?:])/)
         GROUP BY c.balancedDue, c.interval`, today + forecastDaysAhead)) {
         scheduled[gapGroup(interval)][Math.max(0, due - today)] += count;
       }
-      return fitForecast(days, today, added, scheduled);
+      // During a break from new cards, recent introductions may provide no
+      // evidence about returns. Sample older first studies with complete follow-up,
+      // outside the recent window. Never add them to the current starting pace.
+      const olderStarts = () => query(`WITH starts AS (
+          SELECT r.cardId, MIN(r.day) AS firstDay
+          FROM review r JOIN card c ON c.id = r.cardId ${filter}
+          AND r.type = 0 AND r.del = 0 AND r.day BETWEEN ? AND ?
+          GROUP BY r.cardId ORDER BY firstDay DESC, r.cardId DESC LIMIT 200
+        )
+        SELECT r.day - s.firstDay, COUNT(DISTINCT r.cardId), COUNT(*)
+        FROM review r JOIN starts s ON s.cardId = r.cardId
+        WHERE r.del = 0 AND r.type IN (0,1,2) AND r.day BETWEEN s.firstDay AND s.firstDay + ?
+        GROUP BY 1 ORDER BY 1`,
+        today - 180, today - sampleDays - forecastDaysAhead - 1, forecastDaysAhead);
+      return fitForecast(days, today, added, scheduled, olderStarts);
     } catch (error) {
       logger.warn("Cards Due forecast unavailable", error);
       return null; // Never hide the original scheduled chart on a schema change.
@@ -5293,7 +5457,7 @@ line.match(/(\w+\.vue[?:])/)
   // Measure the chance of seeing the same card on each subsequent day, not
   // merely its next interval. Only originally scheduled cards and new starts
   // seed a forecast. A predicted return must never seed another return.
-  function fitForecast(days, today, added, scheduled) {
+  function fitForecast(days, today, added, scheduled, olderStarts) {
     const cohort = () => ({ recent: 0, seen: series(), cards: series(), reviews: series() });
     const groups = gaps.map(() => [cohort(), cohort()]); // fail, pass
     const fresh = cohort();
@@ -5349,8 +5513,24 @@ line.match(/(\w+\.vue[?:])/)
         }
       }
     }
+    let usedOlder = false;
+    if (olderStarts && (added || fresh.recent) && fresh.seen.slice(1, n + 1).some(v => v < minimumStarts)) {
+      const older = olderStarts();
+      const starts = older[0]?.[1] || 0; // At lag zero every introduction is present.
+      if (starts) {
+        for (let lag = 0; lag <= n; lag++) {
+          if (fresh.seen[lag] >= minimumStarts) continue;
+          const row = older.find(([offset]) => offset === lag);
+          fresh.seen[lag] += starts;
+          fresh.cards[lag] += row?.[1] || 0;
+          fresh.reviews[lag] += row?.[2] || 0;
+          usedOlder = true;
+        }
+      }
+    }
+    const sparseStarts = fresh.seen.slice(1, n + 1).some(v => v < minimumStarts);
     return {
-      pass, started: fresh.recent / paceDays, added: added / paceDays, startedToday,
+      pass, usedOlder, sparseStarts, started: fresh.recent / paceDays, added: added / paceDays, startedToday,
       cards: cards.slice(0, n + 1), reviews: reviews.slice(0, n + 1),
       newCards: fresh.cards.map((v, i) => i ? v / (fresh.seen[i] || 1) : 1),
       newReviews: fresh.reviews.map((v, i) => v / (fresh.seen[i] || 1) || (i ? 0 : 1))
@@ -5394,6 +5574,9 @@ line.match(/(\w+\.vue[?:])/)
       const scheduled = `${data.counts[day] || 0} scheduled`;
       if (!model) return h("div", { class: "MCS__forecast" },
         `In 7 days · ${scheduled} · Forecast needs more history`);
+      const warning = model[mode.value] > 0 && (model.sparseStarts
+        ? "Limited history · some new-card repeats may be missing"
+        : model.usedOlder ? "New-card repeats estimated from earlier starts" : "");
       const pace = value => value.toLocaleString(undefined, { maximumFractionDigits: 1 });
       return h("div", { class: "MCS__forecast" }, [
         h("div", { class: "MCS__outlook", title: data.labels[day] }, [
@@ -5416,7 +5599,8 @@ line.match(/(\w+\.vue[?:])/)
             h("option", { value: "added" }, `${pace(model.added)} added/day`),
             h("option", { value: "none" }, "No new cards")
           ])
-        ])
+        ]),
+        warning ? h("small", { style: { width: "100%" } }, warning) : null
       ]);
     }
     function line(color) {
@@ -5478,7 +5662,7 @@ line.match(/(\w+\.vue[?:])/)
                           WHERE d.lang = ? AND c.balancedDue >= ? AND c.balancedDue > 0 AND c.del = 0 AND c.seedDel = 0 AND d.del = 0 AND c.suspended = 0 AND c.interval > 0`;
         const maxDueParams = [language, currentDayNumber];
         if (deckId !== APP_SETTINGS.DEFAULT_DECK_ID) {
-          maxDueQuery += " AND c.deckId = ?";
+          maxDueQuery += " AND c.deckId IN (SELECT value FROM json_each(?))";
           maxDueParams.push(deckId);
         }
         let maxDue = null;
@@ -5507,7 +5691,7 @@ line.match(/(\w+\.vue[?:])/)
       let dueQuery = DUE_QUERY;
       const params = [language, currentDayNumber, endDayNumber];
       if (deckId !== APP_SETTINGS.DEFAULT_DECK_ID) {
-        dueQuery += " AND c.deckId = ?";
+        dueQuery += " AND c.deckId IN (SELECT value FROM json_each(?))";
         params.push(deckId);
       }
       dueQuery += " GROUP BY c.balancedDue, interval_range ORDER BY c.balancedDue";
@@ -5565,7 +5749,7 @@ line.match(/(\w+\.vue[?:])/)
       if (deckId !== APP_SETTINGS.DEFAULT_DECK_ID) {
         intervalQuery = intervalQuery.replace(
           "WHERE d.lang = ? AND c.del = 0 AND c.interval > 0",
-          "WHERE d.lang = ? AND c.del = 0 AND c.interval > 0 AND c.deckId = ?"
+          "WHERE d.lang = ? AND c.del = 0 AND c.interval > 0 AND c.deckId IN (SELECT value FROM json_each(?))"
         );
         params.push(deckId);
       }
@@ -5620,7 +5804,7 @@ line.match(/(\w+\.vue[?:])/)
         let earliestReviewQuery = `SELECT MIN(r.day) as minDay FROM review r JOIN card c ON r.cardId = c.id JOIN deck d ON c.deckId = d.id WHERE d.lang = ? AND r.del = 0`;
         const earliestParams = [language];
         if (deckId !== APP_SETTINGS.DEFAULT_DECK_ID) {
-          earliestReviewQuery += " AND c.deckId = ?";
+          earliestReviewQuery += " AND c.deckId IN (SELECT value FROM json_each(?))";
           earliestParams.push(deckId);
         }
         const earliestRes = db.exec(earliestReviewQuery, earliestParams);
@@ -5644,19 +5828,19 @@ line.match(/(\w+\.vue[?:])/)
       let studyQuery = STUDY_STATS_QUERY;
       let studyParams = [language, startDayNumber, currentDayNumber];
       if (deckId !== APP_SETTINGS.DEFAULT_DECK_ID) {
-        studyQuery = studyQuery.replace("AND r.del = 0", "AND c.deckId = ? AND r.del = 0");
+        studyQuery = studyQuery.replace("AND r.del = 0", "AND c.deckId IN (SELECT value FROM json_each(?)) AND r.del = 0");
         studyParams.push(deckId);
       }
       let passRateQuery = PASS_RATE_QUERY;
       let passRateParams = [language, startDayNumber, currentDayNumber];
       if (deckId !== APP_SETTINGS.DEFAULT_DECK_ID) {
-        passRateQuery = passRateQuery.replace("AND r.del = 0", "AND c.deckId = ? AND r.del = 0");
+        passRateQuery = passRateQuery.replace("AND r.del = 0", "AND c.deckId IN (SELECT value FROM json_each(?)) AND r.del = 0");
         passRateParams.push(deckId);
       }
       let newCardsQuery = NEW_CARDS_QUERY;
       let newCardsParams = [language, startDayNumber, currentDayNumber];
       if (deckId !== APP_SETTINGS.DEFAULT_DECK_ID) {
-        newCardsQuery = newCardsQuery.replace("AND r.del = 0", "AND c.deckId = ? AND r.del = 0");
+        newCardsQuery = newCardsQuery.replace("AND r.del = 0", "AND c.deckId IN (SELECT value FROM json_each(?)) AND r.del = 0");
         newCardsParams.push(deckId);
       }
       let cardsAddedQuery = CARDS_ADDED_QUERY;
@@ -5665,37 +5849,37 @@ line.match(/(\w+\.vue[?:])/)
       startDayDate.setHours(STUDY_ROLLOVER_HOUR, 0, 0, 0);
       let cardsAddedParams = [language, startDayDate.getTime(), ( new Date()).getTime()];
       if (deckId !== APP_SETTINGS.DEFAULT_DECK_ID) {
-        cardsAddedQuery = cardsAddedQuery.replace("AND c.del = 0", "AND c.deckId = ? AND c.del = 0");
+        cardsAddedQuery = cardsAddedQuery.replace("AND c.del = 0", "AND c.deckId IN (SELECT value FROM json_each(?)) AND c.del = 0");
         cardsAddedParams.push(deckId);
       }
       let cardsLearnedQuery = CARDS_LEARNED_QUERY;
       let cardsLearnedParams = [language, startDayNumber, currentDayNumber];
       if (deckId !== APP_SETTINGS.DEFAULT_DECK_ID) {
-        cardsLearnedQuery = cardsLearnedQuery.replace("AND r.del = 0", "AND c.deckId = ? AND r.del = 0");
+        cardsLearnedQuery = cardsLearnedQuery.replace("AND r.del = 0", "AND c.deckId IN (SELECT value FROM json_each(?)) AND r.del = 0");
         cardsLearnedParams.push(deckId);
       }
       let totalNewCardsQuery = TOTAL_NEW_CARDS_QUERY;
       let totalNewCardsParams = [language, startDayNumber, currentDayNumber];
       if (deckId !== APP_SETTINGS.DEFAULT_DECK_ID) {
-        totalNewCardsQuery = totalNewCardsQuery.replace("AND r.del = 0", "AND c.deckId = ? AND r.del = 0");
+        totalNewCardsQuery = totalNewCardsQuery.replace("AND r.del = 0", "AND c.deckId IN (SELECT value FROM json_each(?)) AND r.del = 0");
         totalNewCardsParams.push(deckId);
       }
       let cardsLearnedPerDayQuery = CARDS_LEARNED_PER_DAY_QUERY;
       let cardsLearnedPerDayParams = [language, startDayNumber, currentDayNumber];
       if (deckId !== APP_SETTINGS.DEFAULT_DECK_ID) {
-        cardsLearnedPerDayQuery = cardsLearnedPerDayQuery.replace("AND c.interval >= 20", "AND c.deckId = ? AND c.interval >= 20");
+        cardsLearnedPerDayQuery = cardsLearnedPerDayQuery.replace("AND c.interval >= 20", "AND c.deckId IN (SELECT value FROM json_each(?)) AND c.interval >= 20");
         cardsLearnedPerDayParams.push(deckId);
       }
       let newCardsTimeQuery = NEW_CARDS_TIME_QUERY;
       let newCardsTimeParams = [language, startDayNumber, currentDayNumber];
       if (deckId !== APP_SETTINGS.DEFAULT_DECK_ID) {
-        newCardsTimeQuery = newCardsTimeQuery.replace("AND r.del = 0", "AND c.deckId = ? AND r.del = 0");
+        newCardsTimeQuery = newCardsTimeQuery.replace("AND r.del = 0", "AND c.deckId IN (SELECT value FROM json_each(?)) AND r.del = 0");
         newCardsTimeParams.push(deckId);
       }
       let reviewsTimeQuery = REVIEWS_TIME_QUERY;
       let reviewsTimeParams = [language, startDayNumber, currentDayNumber];
       if (deckId !== APP_SETTINGS.DEFAULT_DECK_ID) {
-        reviewsTimeQuery = reviewsTimeQuery.replace("AND r.del = 0", "AND c.deckId = ? AND r.del = 0");
+        reviewsTimeQuery = reviewsTimeQuery.replace("AND r.del = 0", "AND c.deckId IN (SELECT value FROM json_each(?)) AND r.del = 0");
         reviewsTimeParams.push(deckId);
       }
       const studyResults = db.exec(studyQuery, studyParams);
@@ -5790,7 +5974,7 @@ line.match(/(\w+\.vue[?:])/)
       if (deckId !== APP_SETTINGS.DEFAULT_DECK_ID) {
         reviewQuery = reviewQuery.replace(
           "WHERE d.lang = ? AND r.day >= ? AND r.del = 0",
-          "WHERE d.lang = ? AND r.day >= ? AND r.del = 0 AND c.deckId = ?"
+          "WHERE d.lang = ? AND r.day >= ? AND r.del = 0 AND c.deckId IN (SELECT value FROM json_each(?))"
         );
         reviewQueryParams.push(deckId);
       }
@@ -5948,7 +6132,7 @@ line.match(/(\w+\.vue[?:])/)
       if (deckId !== APP_SETTINGS.DEFAULT_DECK_ID) {
         timeQuery = timeQuery.replace(
           "WHERE d.lang = ? AND r.day >= ? AND r.del = 0",
-          "WHERE d.lang = ? AND r.day >= ? AND r.del = 0 AND c.deckId = ?"
+          "WHERE d.lang = ? AND r.day >= ? AND r.del = 0 AND c.deckId IN (SELECT value FROM json_each(?))"
         );
         timeQueryParams.push(deckId);
       }
@@ -10952,7 +11136,7 @@ line.match(/(\w+\.vue[?:])/)
           characterStatsStore.setGridCellWidth(newVals.gridCellWidth);
         }
       }
-      vue.watch(language, async (lang, _prev, onCleanup) => {
+      vue.watch([language, () => appStore.selectedDeckId], async ([lang], _prev, onCleanup) => {
         if (!lang || lang !== "ja") return;
         const fetchPromise = characterStatsStore.fetchCharacterStatsIfNeeded(lang);
         let cancelled = false;
@@ -11125,14 +11309,7 @@ line.match(/(\w+\.vue[?:])/)
       const layout = vue.ref(cardsStore.layout);
       const addCardDropdown = vue.ref(false);
       const canAddCard = vue.computed(() => cardsStore.availableCards.some((c2) => !c2.visible));
-      const deckSelectorDropdown = vue.ref(false);
-      const deckSelectorOptions = vue.computed(
-        () => appStore.availableDecks.filter((deck) => deck.lang === appStore.language || deck.lang === "all").map((deck) => ({
-          id: deck.id,
-          label: deck.name,
-          selected: deck.id === appStore.selectedDeckId
-        }))
-      );
+      const deckPicker = useStatsDeckPicker(appStore);
       const hiddenCardOptions = vue.computed(() => {
         return cardsStore.availableCards.filter((c2) => !c2.visible).map((card) => ({
           id: card.id,
@@ -11217,16 +11394,6 @@ line.match(/(\w+\.vue[?:])/)
       function toggleAddCardDropdown() {
         addCardDropdown.value = !addCardDropdown.value;
       }
-      function toggleDeckSelectorDropdown() {
-        deckSelectorDropdown.value = !deckSelectorDropdown.value;
-      }
-      function handleDeckSelect(deckId) {
-        if (deckId !== appStore.selectedDeckId) {
-          appStore.setSelectedDeckId(deckId);
-          logger.debug(`Deck selected: ${deckId}`);
-        }
-        deckSelectorDropdown.value = false;
-      }
       vue.onMounted(() => {
         logger.debug("App component mounted! 🎉");
         const mainElement = document.querySelector(SELECTORS.MIGAKU_MAIN);
@@ -11242,8 +11409,6 @@ line.match(/(\w+\.vue[?:])/)
         languageObserver.value = setupLanguageObserver(mainElement, (newLanguage) => {
           logger.debug(`Language changed to: ${newLanguage}`);
           appStore.setLanguage(newLanguage);
-          appStore.resetDeckSelection();
-          logger.debug(`Reset deck selection due to language change`);
         });
         const currentTheme = document.documentElement.getAttribute(ATTRIBUTES.THEME);
         const currentLanguage = mainElement.getAttribute(ATTRIBUTES.LANG_SELECTED);
@@ -11322,11 +11487,15 @@ line.match(/(\w+\.vue[?:])/)
           vue.createElementVNode("div", _hoisted_2, [
             vue.createVNode(FloatingButton, vue.normalizeProps({
               [componentHash.value || ""]: true,
-              label: "Deck selector",
+              label: "Choose decks",
+              title: deckPicker.label.value,
+              "data-decks": deckPicker.label.value,
+              "aria-haspopup": "dialog",
+              disabled: !appStore.decks.length,
               customClass: "deck-selector",
               bottom: 72,
               left: 24,
-              onClick: toggleDeckSelectorDropdown
+              onClick: deckPicker.open
             }), {
               icon: vue.withCtx(() => [..._cache[4] || (_cache[4] = [
                 vue.createElementVNode("div", {
@@ -11355,13 +11524,6 @@ line.match(/(\w+\.vue[?:])/)
               ])]),
               _: 1
             }, 16),
-            deckSelectorDropdown.value ? (vue.openBlock(), vue.createBlock(ActionSheet, {
-              key: 0,
-              class: "MCS__deck-selector-action-sheet",
-              actions: deckSelectorOptions.value,
-              "disable-icons": true,
-              onSelect: _cache[0] || (_cache[0] = ($event) => handleDeckSelect($event.action.id))
-            }, null, 8, ["actions"])) : vue.createCommentVNode("", true),
             vue.createVNode(FloatingButton, vue.normalizeProps({
               [componentHash.value || ""]: true,
               label: moveMode.value ? "Exit Move Mode" : "Enter Move Mode",
@@ -11554,7 +11716,7 @@ line.match(/(\w+\.vue[?:])/)
   });
   const App = _export_sfc(_sfc_main, [["__scopeId", "data-v-8cb82243"]]);
   const integrationCss = "#migaku-custom-stats-vue-container{width:100%;min-width:0;padding-bottom:100px}#migaku-custom-stats-vue-container .Statistic__card{box-sizing:border-box;width:100%;height:100%;max-width:none;border-radius:16px;padding:24px}#migaku-custom-stats-vue-container .Statistic__title{margin:0 0 16px}#original-stats-card-container{height:100%}#migaku-custom-stats-vue-container[data-mcs-page=modern] .Statistic__card{background:var(--background-elevation-2);border-radius:var(--mcs-card-radius, 28px);padding:var(--mcs-card-padding, 24px);box-shadow:var(--mcs-card-shadow, none)}#original-streak-hero-container{height:100%;background:transparent}#migaku-custom-stats-vue-container [data-card-id=StreakHero]{background:transparent;border:none;box-shadow:none}#migaku-custom-stats-vue-container[data-mcs-page=modern] [data-card-id=NativeStats] .NativeStatsCard{border-radius:var(--mcs-card-radius, 28px)}#migaku-custom-stats-vue-container[data-mcs-page=modern] .StatisticV2__activityCard{min-height:100%;box-sizing:border-box;display:flex;flex-direction:column}#migaku-custom-stats-vue-container[data-mcs-page=modern] .StatisticV2__heatmap{flex:1 0 auto}#migaku-custom-stats-vue-container[data-mcs-page=modern] .deck-selector .UiButton__icon{color:var(--accent-1, #b272ff)}#migaku-custom-stats-vue-container[data-mcs-page=modern] .MCS__shuffle-button .UiButton__icon{color:#00c7a4}#migaku-custom-stats-vue-container[data-mcs-page=modern] .MCS__undo-button .UiButton__icon{color:#fba335}#migaku-custom-stats-vue-container[data-mcs-page=modern] .MCS__add-button .UiButton__icon{color:#fe4670}#migaku-custom-stats-vue-container[data-mcs-page=modern] .MCS__menu-fab .UiButton__icon{color:#fff}";
-  importCSS(integrationCss + "/* SPDX-License-Identifier: GPL-3.0-only\n   Compact reading view only. Keep the original grid and its saved coordinates in edit mode. */\n@media (max-width: 680px) {\n  #migaku-custom-stats-vue-container { padding-bottom: 24px }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child {\n    gap: 8px !important;\n    margin-bottom: 6px !important;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child > .MCS__floating-button {\n    position: relative !important;\n    inset: auto !important;\n    display: flex;\n    align-items: center;\n    justify-content: center;\n    gap: 5px;\n    flex: 1;\n    width: auto;\n    font-size: 13px;\n    padding: 3px 8px;\n    min-height: 38px;\n    height: auto;\n    border-radius: 12px;\n    color: inherit;\n    background: var(--background-elevation-2, #8882cf20);\n    z-index: auto !important;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child > button .UiButton__icon {\n    position: static;\n    transform: none;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) .deck-selector::after { content: \"Decks\" }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) .MCS__shuffle-button::after { content: \"Layout\" }\n  #migaku-custom-stats-vue-container .vgl-layout:not(:has(.-no-events)) {\n    display: flex;\n    flex-direction: column;\n    gap: 10px;\n    height: auto !important;\n  }\n  #migaku-custom-stats-vue-container .vgl-layout:not(:has(.-no-events)) > .vgl-item:not(.vgl-item--placeholder) {\n    position: relative !important;\n    inset: auto !important;\n    flex: none;\n    width: 100% !important;\n    height: auto !important;\n    transform: translate(0,0) !important;\n    transition: none;\n    touch-action: auto;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) .Statistic__card {\n    padding: 10px 12px;\n    height: auto;\n    min-height: 0;\n    border-radius: 16px;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content .Statistic__title {\n    margin: 0 36px 6px 0;\n    font-size: 16px;\n    line-height: 28px;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content .MCS__floating-button {\n    top: 4px !important;\n    right: 6px !important;\n    width: 38px;\n    height: 38px;\n    min-height: 0;\n    padding: 5px;\n    color: inherit;\n    background: transparent;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .MCS__card-content:not(.-no-events) .Statistic__card > div:last-child,\n  #migaku-custom-stats-vue-container [data-card-id]:is([data-card-id=\"ReviewHistory\"],[data-card-id=\"ReviewIntervals\"],[data-card-id=\"TimeChart\"],[data-card-id=\"KnownWordHistory\"]) .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: 198px !important;\n    min-width: 0 !important;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"WordCount\"] .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: auto !important;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount,.MCS__character-chart) {\n    width: 100%;\n    margin: 0;\n    gap: 6px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) {\n    width: 100%;\n    font-size: 13px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) > div {\n    display: flex;\n    flex-wrap: wrap;\n    justify-content: center;\n    gap: 2px 10px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) span+span {\n    margin-left: 3px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__piechart,.MCS__character-stats__chart) {\n    width: 100%;\n    height: 128px;\n    min-width: 0;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"CharacterStats\"] .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: clamp(390px,63dvh,540px) !important;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"StudyStatistics\"] .Statistic__title + div { padding: 0 !important }\n  #migaku-custom-stats-vue-container .MCS__study-grid {\n    grid-template-columns: repeat(2, minmax(0,1fr));\n    gap: 6px;\n    margin: 4px 0 10px;\n  }\n  #migaku-custom-stats-vue-container .MCS__stat-box { padding: 7px 4px }\n  #migaku-custom-stats-vue-container .MCS__stat-label { font-size: 12px; line-height: 1.3 }\n  #migaku-custom-stats-vue-container .MCS__stat-value { font-size: 18px; margin-bottom: 2px }\n  #migaku-custom-stats-vue-container .UiTypo__heading4 { font-size: 14px; margin: 6px 0 0 }\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) .NativeStatsCard,\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) :is(#original-stats-card-container,#original-streak-hero-container) {\n    height: auto;\n  }\n  #migaku-custom-stats-vue-container .MCS__character-chart { margin-bottom: 10px }\n  #migaku-custom-stats-vue-container .MCS__character-grid { grid-auto-rows: max-content; align-content: start; gap: 6px }\n  #migaku-custom-stats-vue-container .NativeStatsCard .StatisticV2__activityCard {\n    padding: 12px;\n    min-height: auto;\n  }\n}\n\n\n/* Allow room for the forecast without changing saved widget dimensions. */\n#migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .Statistic__card {\n  display: flex;\n  flex-direction: column;\n  align-items: stretch;\n}\n#migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .Statistic__card > div:last-child {\n  min-height: 0;\n  flex: 1 1 auto;\n}\n#migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .Statistic__title {\n  margin-bottom: 4px;\n}\n.MCS__forecast, .MCS__outlook, .MCS__pace {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 1px 8px;\n}\n.MCS__forecast {\n  justify-content: space-between;\n  flex: none;\n  font: 500 13px/1.5 system-ui, sans-serif;\n  margin-bottom: 4px;\n  font-variant-numeric: tabular-nums;\n}\n.MCS__forecast span { opacity: .8 }\n.MCS__outlook strong { font-size: 15px }\n.MCS__pace select {\n  -webkit-appearance: none;\n  appearance: none;\n  font: inherit;\n  color: inherit;\n  background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 12px center / 5px 5px no-repeat,\n              linear-gradient(135deg, currentColor 50%, transparent 50%) right 7px center / 5px 5px no-repeat,\n              #8882cf22;\n  border: 1px solid #8882cf66;\n  border-radius: 9px;\n  min-height: 32px;\n  padding: 2px 24px 2px 8px;\n  cursor: pointer;\n}\n.MCS__pace option { background: Canvas; color: CanvasText }\n\n@media (min-width: 681px) {\n  #migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .MCS__floating-button {\n    top: 0 !important;\n    right: 4px !important;\n    height: 36px;\n    min-height: 0;\n    padding: 4px;\n  }\n}\n");
+  importCSS(integrationCss + "/* SPDX-License-Identifier: GPL-3.0-only\n   Compact reading view only. Keep the original grid and its saved coordinates in edit mode. */\n@media (max-width: 680px) {\n  #migaku-custom-stats-vue-container { padding-bottom: 24px }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child {\n    gap: 8px !important;\n    margin-bottom: 6px !important;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child > .MCS__floating-button {\n    position: relative !important;\n    inset: auto !important;\n    display: flex;\n    align-items: center;\n    justify-content: center;\n    gap: 5px;\n    flex: 1;\n    width: auto;\n    font-size: 13px;\n    padding: 3px 8px;\n    min-height: 38px;\n    height: auto;\n    border-radius: 12px;\n    color: inherit;\n    background: var(--background-elevation-2, #8882cf20);\n    z-index: auto !important;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child > button .UiButton__icon {\n    position: static;\n    transform: none;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) .deck-selector::after { content: attr(data-decks) }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) .MCS__shuffle-button::after { content: \"Layout\" }\n  #migaku-custom-stats-vue-container .vgl-layout:not(:has(.-no-events)) {\n    display: flex;\n    flex-direction: column;\n    gap: 10px;\n    height: auto !important;\n  }\n  #migaku-custom-stats-vue-container .vgl-layout:not(:has(.-no-events)) > .vgl-item:not(.vgl-item--placeholder) {\n    position: relative !important;\n    inset: auto !important;\n    flex: none;\n    width: 100% !important;\n    height: auto !important;\n    transform: translate(0,0) !important;\n    transition: none;\n    touch-action: auto;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) .Statistic__card {\n    padding: 10px 12px;\n    height: auto;\n    min-height: 0;\n    border-radius: 16px;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content .Statistic__title {\n    margin: 0 36px 6px 0;\n    font-size: 16px;\n    line-height: 28px;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content .MCS__floating-button {\n    top: 4px !important;\n    right: 6px !important;\n    width: 38px;\n    height: 38px;\n    min-height: 0;\n    padding: 5px;\n    color: inherit;\n    background: transparent;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .MCS__card-content:not(.-no-events) .Statistic__card > div:last-child,\n  #migaku-custom-stats-vue-container [data-card-id]:is([data-card-id=\"ReviewHistory\"],[data-card-id=\"ReviewIntervals\"],[data-card-id=\"TimeChart\"],[data-card-id=\"KnownWordHistory\"]) .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: 198px !important;\n    min-width: 0 !important;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"WordCount\"] .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: auto !important;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount,.MCS__character-chart) {\n    width: 100%;\n    margin: 0;\n    gap: 6px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) {\n    width: 100%;\n    font-size: 13px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) > div {\n    display: flex;\n    flex-wrap: wrap;\n    justify-content: center;\n    gap: 2px 10px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) span+span {\n    margin-left: 3px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__piechart,.MCS__character-stats__chart) {\n    width: 100%;\n    height: 128px;\n    min-width: 0;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"CharacterStats\"] .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: clamp(390px,63dvh,540px) !important;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"StudyStatistics\"] .Statistic__title + div { padding: 0 !important }\n  #migaku-custom-stats-vue-container .MCS__study-grid {\n    grid-template-columns: repeat(2, minmax(0,1fr));\n    gap: 6px;\n    margin: 4px 0 10px;\n  }\n  #migaku-custom-stats-vue-container .MCS__stat-box { padding: 7px 4px }\n  #migaku-custom-stats-vue-container .MCS__stat-label { font-size: 12px; line-height: 1.3 }\n  #migaku-custom-stats-vue-container .MCS__stat-value { font-size: 18px; margin-bottom: 2px }\n  #migaku-custom-stats-vue-container .UiTypo__heading4 { font-size: 14px; margin: 6px 0 0 }\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) .NativeStatsCard,\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) :is(#original-stats-card-container,#original-streak-hero-container) {\n    height: auto;\n  }\n  #migaku-custom-stats-vue-container .MCS__character-chart { margin-bottom: 10px }\n  #migaku-custom-stats-vue-container .MCS__character-grid { grid-auto-rows: max-content; align-content: start; gap: 6px }\n  #migaku-custom-stats-vue-container .NativeStatsCard .StatisticV2__activityCard {\n    padding: 12px;\n    min-height: auto;\n  }\n}\n\n\n/* Allow room for the forecast without changing saved widget dimensions. */\n#migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .Statistic__card {\n  display: flex;\n  flex-direction: column;\n  align-items: stretch;\n}\n#migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .Statistic__card > div:last-child {\n  min-height: 0;\n  flex: 1 1 auto;\n}\n#migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .Statistic__title {\n  margin-bottom: 4px;\n}\n.MCS__forecast, .MCS__outlook, .MCS__pace {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 1px 8px;\n}\n.MCS__forecast {\n  justify-content: space-between;\n  flex: none;\n  font: 500 13px/1.5 system-ui, sans-serif;\n  margin-bottom: 4px;\n  font-variant-numeric: tabular-nums;\n}\n.MCS__forecast span { opacity: .8 }\n.MCS__outlook strong { font-size: 15px }\n.MCS__pace select {\n  -webkit-appearance: none;\n  appearance: none;\n  font: inherit;\n  color: inherit;\n  background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 12px center / 5px 5px no-repeat,\n              linear-gradient(135deg, currentColor 50%, transparent 50%) right 7px center / 5px 5px no-repeat,\n              #8882cf22;\n  border: 1px solid #8882cf66;\n  border-radius: 9px;\n  min-height: 32px;\n  padding: 2px 24px 2px 8px;\n  cursor: pointer;\n}\n.MCS__pace option { background: Canvas; color: CanvasText }\n\n@media (min-width: 681px) {\n  #migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .MCS__floating-button {\n    top: 0 !important;\n    right: 4px !important;\n    height: 36px;\n    min-height: 0;\n    padding: 4px;\n  }\n}\n\n/* Native top layer keeps the picker clear of the grid and floating controls. */\nhtml:has(dialog.MCS__decks[open]), body:has(dialog.MCS__decks[open]) {\n  overflow: hidden;\n  overscroll-behavior: none;\n}\ndialog.MCS__decks[open] {\n  --room: calc(var(--deck-height, 100dvh) - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));\n  --line: #8988bd44;\n  --accent: #adf8e6;\n  position: fixed;\n  inset: calc(var(--deck-top, 0px) + 12px + env(safe-area-inset-top, 0px)) 0 auto;\n  margin: max(0px, (var(--room) - 620px) / 2) auto 0;\n  display: flex;\n  flex-direction: column;\n  box-sizing: border-box;\n  width: min(440px, 94vw);\n  height: fit-content;\n  max-height: min(620px, var(--room));\n  padding: 0 14px;\n  overflow: hidden;\n  border: 1px solid var(--line);\n  border-radius: 20px;\n  background: #1e2043;\n  color: #fff;\n  color-scheme: dark;\n  box-shadow: 0 14px 48px #07021d55;\n  font: 500 15px/1.35 system-ui, sans-serif;\n  text-align: left;\n}\ndialog.MCS__decks[data-theme=\"light\"] {\n  --accent: #146858;\n  color-scheme: light;\n  color: #171839;\n  background: #fff;\n}\ndialog.MCS__decks::backdrop { background: #06031c99 }\n.MCS__decks [hidden] { display: none !important }\n.MCS__decks :is(header, footer), .MCS__deckList > div, .MCS__deckList label {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n.MCS__decks :is(header, footer) {\n  flex: none;\n  padding: 9px 0;\n}\n.MCS__decks strong { flex: 1; font-size: 18px }\n.MCS__decks output { flex: 1; font-size: 13px; font-variant-numeric: tabular-nums }\n.MCS__decks button, .MCS__decks input[type=\"search\"] {\n  box-sizing: border-box;\n  background: #8882cf20;\n  color: inherit;\n  border: 1px solid var(--line);\n  border-radius: 10px;\n  padding: 6px 11px;\n  min-height: 38px;\n  font: inherit;\n}\n.MCS__decks input[type=\"search\"] { margin-bottom: 8px; width: 100%; font-size: 16px; flex: none }\n.MCS__decks button { cursor: pointer; font-size: 14px; font-weight: 600 }\n.MCS__decks button:is(:hover, :focus-visible) { border-color: currentColor }\n.MCS__decks :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }\n.MCS__decks footer button:last-child { background: #5549ac; color: white; padding-inline: 16px }\n.MCS__decks button:disabled { opacity: .48; cursor: default }\n.MCS__deckList {\n  overflow-y: auto;\n  min-height: 0;\n  touch-action: pan-y;\n  overscroll-behavior: contain;\n  -webkit-overflow-scrolling: touch;\n  border-block: 1px solid var(--line);\n}\n.MCS__deckList > div + div { border-top: 1px solid var(--line) }\n.MCS__deckList label {\n  flex: 1;\n  min-width: 0;\n  overflow-wrap: anywhere;\n  cursor: pointer;\n  min-height: 48px;\n  padding: 5px 0;\n  box-sizing: border-box;\n}\n.MCS__deckList input[type=\"checkbox\"] {\n  appearance: auto;\n  flex: none;\n  width: 20px;\n  height: 20px;\n  margin: 0 2px;\n  accent-color: #6758db;\n}\n.MCS__deckList button { color: var(--accent); background: transparent; margin-right: 3px }\n.MCS__deckList p { padding: 12px }\n@media (max-height: 420px) {\n  .MCS__decks :is(header,footer) { padding: 3px 0 }\n}\n");
   function findStatisticsPage(root = document) {
     for (const version2 of ["modern", "legacy"]) {
       const page = root.querySelector(version2 === "modern" ? ".StatisticV2" : ".Statistic");

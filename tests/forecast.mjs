@@ -26,6 +26,37 @@ const { fetchDueStats, fitForecast, projectDue } = new Function('db', 'date', 't
   ${section('const forecastDaysAhead =', 'async function fetchIntervalStats(')}
   return { fetchDueStats, fitForecast, projectDue }`)(db, date, today);
 
+// Exercise the actual selection logic without needing a browser or Vue app.
+const storage = new Map();
+const vue = {ref: value => ({ value }), computed: get => ({ get value() { return get(); } })};
+const makePicker = new Function('vue', 'storage', `
+  const APP_SETTINGS = { DEFAULT_DECK_ID: "all" };
+  const saveSetting = (key, value) => storage.set(key, value);
+  const localStorage = {getItem: key => storage.get(key)};
+  ${section('function useStatsDecks(', 'function useStatsDeckPicker(')}
+  return useStatsDecks;`)(vue, storage);
+const lang = vue.ref('ja');
+const decks = vue.ref([{id:'all',lang:'all'}, {id:'1',lang:'ja'}, {id:'2',lang:'ja'}, {id:'3',lang:'en'}]);
+const picker = makePicker(lang, decks);
+picker.restoreDecks('2'); // existing single-deck installation
+assert.equal(picker.selectedDeckId.value, '["2"]');
+picker.restoreDecks();
+assert.equal(picker.selectedDeckId.value, '["2"]');
+picker.applyDecks(new Set(['1']), false);
+decks.value.push({id:'5', lang:'ja'});
+assert.equal(picker.selectedDeckId.value, '["1","5"]');
+lang.value = 'en';
+picker.restoreDecks();
+assert.equal(picker.selectedDeckId.value, 'all');
+lang.value = 'ja';
+picker.restoreDecks();
+assert.equal(picker.selectedDeckId.value, '["1","5"]');
+picker.applyDecks(new Set(['1']), true);
+decks.value.push({id:'6', lang:'ja'});
+assert.equal(picker.selectedDeckId.value, '["1"]');
+picker.applyDecks(new Set(['1','2','5','6']), false);
+assert.equal(picker.selectedDeckId.value, 'all');
+
 const zeros = () => Array(15).fill(0);
 const due = zeros();
 due[0] = 100;
@@ -129,5 +160,30 @@ const late = await fetchDueStats('ja', '1');
 assert.equal(late.counts[0], 0);
 assert.equal(late.forecast.cards[0], 14);
 assert.equal(projectDue(late.forecast, 'none').cards[0], null);
+// Simulate a long pause with seven creations a day and no recent starts.
+db.run('DELETE FROM review; DELETE FROM card');
+db.run("INSERT INTO deck VALUES (5,'ja',0)");
+db.run(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<98)
+  INSERT INTO card SELECT i,1,?,NULL,0,0,0,30,? FROM n`, [at(-6),today+7]);
+db.run('INSERT INTO review SELECT id,?,2,0 FROM card', [today-12]);
+db.run("INSERT INTO card VALUES(501,5,0,'course',0,0,0,30,?),(502,2,0,'course',0,0,0,30,?)",
+  [today+7,today+7]);
+const selected = JSON.stringify(['1', '2']);
+const paused = await fetchDueStats('ja', selected);
+assert.equal(paused.counts[7], 99);
+assert.equal(paused.forecast.started, 0);
+assert.equal(paused.forecast.added, 7);
+assert.equal(paused.forecast.sparseStarts, true);
+for (const [age, grade] of [[90,0], [89,1], [89,2], [87,2]]) {
+  db.run('INSERT INTO review SELECT id,?,?,0 FROM card WHERE deckId = 1', [today-age,grade]);
+}
+const restored = (await fetchDueStats('ja', selected)).forecast;
+assert.equal(restored.started, 0);
+assert.equal(restored.usedOlder, true);
+assert.equal(restored.sparseStarts, false);
+assert.equal(projectDue(restored, 'none').cards[7], 99);
+assert.equal(projectDue(restored, 'added').cards[7], 99 + 3*7);
+assert.equal(projectDue(restored, 'added').reviews[7], 99 + 4*7);
+
 db.close();
 console.log('Cards Due forecasts passed for custom, Academy, mixed and empty decks.');

@@ -28,7 +28,7 @@
     position: static;
     transform: none;
   }
-  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) .deck-selector::after { content: "Decks" }
+  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) .deck-selector::after { content: attr(data-decks) }
   #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) .MCS__shuffle-button::after { content: "Layout" }
   #migaku-custom-stats-vue-container .vgl-layout:not(:has(.-no-events)) {
     display: flex;
@@ -176,4 +176,100 @@
     min-height: 0;
     padding: 4px;
   }
+}
+
+/* Native top layer keeps the picker clear of the grid and floating controls. */
+html:has(dialog.MCS__decks[open]), body:has(dialog.MCS__decks[open]) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+dialog.MCS__decks[open] {
+  --room: calc(var(--deck-height, 100dvh) - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  --line: #8988bd44;
+  --accent: #adf8e6;
+  position: fixed;
+  inset: calc(var(--deck-top, 0px) + 12px + env(safe-area-inset-top, 0px)) 0 auto;
+  margin: max(0px, (var(--room) - 620px) / 2) auto 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(440px, 94vw);
+  height: fit-content;
+  max-height: min(620px, var(--room));
+  padding: 0 14px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: #1e2043;
+  color: #fff;
+  color-scheme: dark;
+  box-shadow: 0 14px 48px #07021d55;
+  font: 500 15px/1.35 system-ui, sans-serif;
+  text-align: left;
+}
+dialog.MCS__decks[data-theme="light"] {
+  --accent: #146858;
+  color-scheme: light;
+  color: #171839;
+  background: #fff;
+}
+dialog.MCS__decks::backdrop { background: #06031c99 }
+.MCS__decks [hidden] { display: none !important }
+.MCS__decks :is(header, footer), .MCS__deckList > div, .MCS__deckList label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.MCS__decks :is(header, footer) {
+  flex: none;
+  padding: 9px 0;
+}
+.MCS__decks strong { flex: 1; font-size: 18px }
+.MCS__decks output { flex: 1; font-size: 13px; font-variant-numeric: tabular-nums }
+.MCS__decks button, .MCS__decks input[type="search"] {
+  box-sizing: border-box;
+  background: #8882cf20;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px 11px;
+  min-height: 38px;
+  font: inherit;
+}
+.MCS__decks input[type="search"] { margin-bottom: 8px; width: 100%; font-size: 16px; flex: none }
+.MCS__decks button { cursor: pointer; font-size: 14px; font-weight: 600 }
+.MCS__decks button:is(:hover, :focus-visible) { border-color: currentColor }
+.MCS__decks :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.MCS__decks footer button:last-child { background: #5549ac; color: white; padding-inline: 16px }
+.MCS__decks button:disabled { opacity: .48; cursor: default }
+.MCS__deckList {
+  overflow-y: auto;
+  min-height: 0;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  border-block: 1px solid var(--line);
+}
+.MCS__deckList > div + div { border-top: 1px solid var(--line) }
+.MCS__deckList label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  min-height: 48px;
+  padding: 5px 0;
+  box-sizing: border-box;
+}
+.MCS__deckList input[type="checkbox"] {
+  appearance: auto;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0 2px;
+  accent-color: #6758db;
+}
+.MCS__deckList button { color: var(--accent); background: transparent; margin-right: 3px }
+.MCS__deckList p { padding: 12px }
+@media (max-height: 420px) {
+  .MCS__decks :is(header,footer) { padding: 3px 0 }
 }

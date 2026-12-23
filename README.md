@@ -44,6 +44,12 @@ These scripts run on the Migaku website. The native iOS app does not load browse
 
 If an early ZIP install has updates disabled or no update URL, use the ZIP above once. If `raw.githubusercontent.com` is blocked on your network, the ZIP also works for manual updates.
 
+### Choose decks in Statistics
+
+Open **Decks** and uncheck decks you want to leave out, or tap **Only** beside one deck and tick any others to include. **Apply** updates the charts together. The list scrolls between the fixed controls. Use search on long lists, **Select all** to reset, or **Cancel** to discard changes.
+
+Custom Stats remembers the selection per language on this device, independently of Card Stats. New decks are included automatically unless you used **Only** to stick to a single deck. The native Migaku streak and activity panels keep their original scope.
+
 ### How many cards will I see next week?
 
 In **Statistics → Cards Due**, **In 7 days** estimates distinct cards on that specific day. The bars and cumulative total show the current schedule. The purple line estimates daily cards for up to 14 days. Tap or hover over a day to see the estimated number of reviews including same-day retries.
@@ -54,7 +60,9 @@ Choose a pace beside the pass rate. This only changes the forecast.
 - **Added/day** assumes you start cards as fast as you create them. Like Cards Added, it excludes course imports.
 - **No new cards** models a break from starting cards. Previously started cards can still return.
 
-The selected deck and language determine the sample. The pass rate and daily averages use the last 14 complete study days, including days with no new cards. A returning card that failed at least once that day counts as a fail. For each day ahead, the forecast looks at up to 28 days of past examples with enough follow-up. It measures how often cards came back after a pass, a fail or a first study, taking the previous interval into account.
+The difference between two forecasts is the extra load **on that day**. Seven starts a day means 49 introductions in a week, plus any returns. When recent starts are scarce, the chart can use up to 200 earlier starts from the past 180 days in your selected decks. A note flags older or limited history. With very little history, the estimate may miss repeats.
+
+The selected decks and language determine the sample. The pass rate and daily averages use the last 14 complete study days, including days with no new cards. A returning card that failed at least once that day counts as a fail. For each day ahead, the forecast looks at up to 28 days of past examples with enough follow-up. It measures how often cards came back after a pass, a fail or a first study, taking the previous interval into account.
 
 The estimate assumes you clear today's remaining cards and overdue work, then study daily. Changes to your schedule or a small history can make it less reliable. With fewer than 14 recent graded card-days or less than a week of follow-up, only the schedule appears. The calculation runs locally and leaves Migaku's scheduling alone.
 

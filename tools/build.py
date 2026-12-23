@@ -1,5 +1,6 @@
 """Build the universal scripts, legacy update aliases and ZIP. Run from the repository root with Python 3."""
 from pathlib import Path
+from stats_decks import with_decks
 from notices import GPL, licensed
 import base64, gzip, hashlib, json, os, re, sqlite3, textwrap, urllib.request, zipfile
 
@@ -49,7 +50,7 @@ def replace_icon(js):
 stats=txt('stats.js')
 head,body=stats.split('// ==/UserScript==',1)
 header=replace_icon(re.sub(r'^// @(require|grant|connect)\s+.*\n','',head,flags=re.M))+'// @grant        none\n// ==/UserScript==\n'
-header = re.sub(r'(?m)^// @version +.*$', '// @version      0.4.0', header)
+header = re.sub(r'(?m)^// @version +.*$', '// @version      0.4.1', header)
 # Include the results of only the three level queries, in the same order used
 # by the original script. No meanings, stories or study data are embedded.
 db=sqlite3.connect('file:'+str(cache/'kanji.db')+'?mode=ro',uri=True)
@@ -142,6 +143,7 @@ j = due.index('\n              },', i)
 due = due[:i] + 'footer: outlook.footer' + due[j:]
 helpers = ''.join(textwrap.indent((root/'src'/name).read_text(encoding='utf-8'), '  ') for name in ('forecast.js','due-chart.js'))
 body = before[:start] + helpers + before[start:] + due + body[end:]
+body = with_decks(body, (root / 'src/stats-decks.js').read_text(encoding='utf-8'))
 # Use local CommonJS exports to prevent conflicts with the site's globals.
 def modulewrap(var, source):
  return '''\nconst '''+var+''' = (() => {
@@ -166,7 +168,7 @@ src=header+'''
 // Original Migaku Custom Stats 0.3.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Original script: https://greasyfork.org/scripts/532595
 // Upstream source: https://github.com/SebastianGuadalupe/MigakuStats
-// Modified by final-cymbal on 2026-12-23 for offline dependencies, shared updates, compact mobile layout and review forecasts.
+// Modified by final-cymbal on 2026-12-24 for offline dependencies, shared updates, compact layout, deck filters and forecasts.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
 // Source and build instructions: https://github.com/final-cymbal/migaku-userscripts

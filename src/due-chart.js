@@ -18,6 +18,9 @@ function useDueForecast(stats) {
     const scheduled = `${data.counts[day] || 0} scheduled`;
     if (!model) return h("div", { class: "MCS__forecast" },
       `In 7 days · ${scheduled} · Forecast needs more history`);
+    const warning = model[mode.value] > 0 && (model.sparseStarts
+      ? "Limited history · some new-card repeats may be missing"
+      : model.usedOlder ? "New-card repeats estimated from earlier starts" : "");
     const pace = value => value.toLocaleString(undefined, { maximumFractionDigits: 1 });
     return h("div", { class: "MCS__forecast" }, [
       h("div", { class: "MCS__outlook", title: data.labels[day] }, [
@@ -40,7 +43,8 @@ function useDueForecast(stats) {
           h("option", { value: "added" }, `${pace(model.added)} added/day`),
           h("option", { value: "none" }, "No new cards")
         ])
-      ])
+      ]),
+      warning ? h("small", { style: { width: "100%" } }, warning) : null
     ]);
   }
   function line(color) {
