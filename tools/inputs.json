@@ -35,10 +35,6 @@
     "sha256": "91a2845c4db44e7497b514b98634a674c737986ad0db81599307cf733bf850b2",
     "url": "https://cdn.jsdelivr.net/npm/pinia@3.0.3/LICENSE"
   },
-  "sql-asm.js": {
-    "sha256": "c83beac167ae9c1af075449555b1db68b24b5280d0fc65c1f7ac4d1cd103459d",
-    "url": "https://cdn.jsdelivr.net/npm/sql.js@1.13.0/dist/sql-asm.js"
-  },
   "sql.license": {
     "sha256": "60a3f6e4d7b29b4321359e683b36cf198d24f58e24582070f56e6fa89d5ee2be",
     "url": "https://cdn.jsdelivr.net/npm/sql.js@1.13.0/LICENSE"

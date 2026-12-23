@@ -1,4 +1,4 @@
-Third-party software in the iPhone userscripts
+Third-party software in the Migaku userscripts
 
 Card Badge embeds sql.js 1.13.0. Custom Stats includes sql.js 1.13.0,
 Vue 3.5.44, Pinia 3.0.3, Chart.js 4.5.1 (global assignment removed),
@@ -6,7 +6,7 @@ Vue 3.5.44, Pinia 3.0.3, Chart.js 4.5.1 (global assignment removed),
 Character and rank pairs come from the Migaku Kanji Addon (GPLv3).
 https://github.com/migaku-official/Migaku-Kanji-Addon
 
-Original scripts by sguadalupe, modified by final-cymbal on 2026-12-22
+Original scripts by sguadalupe, modified by final-cymbal on 2026-12-23
 https://github.com/SebastianGuadalupe/MigakuPopupExtended
 https://github.com/SebastianGuadalupe/MigakuStats
 Source, build scripts and pinned library inputs

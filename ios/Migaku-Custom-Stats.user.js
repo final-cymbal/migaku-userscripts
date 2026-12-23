@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Custom Stats
 // @namespace    http://tampermonkey.net/
-// @version      0.3.0.3
+// @version      0.3.1
 // @author       sguadalupe
 // @description  More stats for Migaku Memory.
 // @license      GPL-3.0
@@ -9,15 +9,15 @@
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @match        https://study.migaku.com/*
 // @run-at       document-idle
-// @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/ios/Migaku-Custom-Stats.user.js
-// @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/ios/Migaku-Custom-Stats.meta.js
+// @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Custom-Stats.user.js
+// @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Custom-Stats.meta.js
 // @grant        none
 // ==/UserScript==
 
 // Original Migaku Custom Stats 0.3.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Original script: https://greasyfork.org/scripts/532595
 // Upstream source: https://github.com/SebastianGuadalupe/MigakuStats
-// Modified by final-cymbal on 2026-12-22 for offline dependencies, iPhone updates and a compact mobile layout.
+// Modified by final-cymbal on 2026-12-23 for offline dependencies, shared updates and a compact mobile layout.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
 // Source and build instructions: https://github.com/final-cymbal/migaku-userscripts

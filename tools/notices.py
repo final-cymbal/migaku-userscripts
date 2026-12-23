@@ -8,8 +8,8 @@ if b'*/' in GPL or b'GNU GENERAL PUBLIC LICENSE' not in GPL:
 FOOTER = '\n/*\n' + GPL.decode('utf-8') + '*/\n'
 
 
-def desktop_source(filename):
-    """Remove only the verified footer while transforming desktop code for iOS."""
+def standalone_source(filename):
+    """Remove only the verified footer when extracting a snippet."""
     source = (ROOT / filename).read_bytes().decode('utf-8').replace('\r\n', '\n')
     footer = FOOTER.replace('\r\n', '\n')
     if not source.endswith(footer) or source.count(footer) != 1:

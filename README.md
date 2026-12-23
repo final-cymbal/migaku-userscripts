@@ -1,14 +1,14 @@
 # Migaku userscripts
 
-Tampermonkey scripts for Migaku Study, dictionary shortcuts and an optional Chrome player snippet. This project is unaffiliated with Migaku.
+Four independent Tampermonkey scripts for desktop and mobile browsers, plus an optional Chrome player snippet. Each script uses the same release on both platforms. This project is unaffiliated with Migaku.
 
 | Install | What it adds |
 | --- | --- |
-| [Migaku Card Badge](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Card-Badge.user.js) | Answer-side review counts, a sortable leech finder and a word picker in Collection |
+| [Migaku Card Badge](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Card-Badge.user.js) | Review counts, a leech finder, word tracking and a [mining list](#tracked-words) in Collection |
 | [MigakuPopupExtended](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js) | Academy notes and links, dictionary shortcuts, kanji counts and word tracking during reviews |
 | [Migaku Mobile](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Mobile.user.js) | A fixed dark palette on touch devices, independent of the iOS appearance setting |
-| [Custom Stats for desktop](https://greasyfork.org/scripts/532595) | Original charts and statistics by sguadalupe |
-| [iPhone ZIP with all four scripts](https://github.com/final-cymbal/migaku-userscripts/raw/refs/heads/main/Migaku-iPhone-Update.zip) | Portable builds with local dependencies and dedicated update links |
+| [Migaku Custom Stats](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Custom-Stats.user.js) | Charts by sguadalupe, with bundled dependencies and a compact mobile dashboard |
+| [iPhone ZIP with all four scripts](https://github.com/final-cymbal/migaku-userscripts/raw/refs/heads/main/Migaku-iPhone-Update.zip) | The same scripts as above in a single Tampermonkey import |
 | [Local player snippet](Migaku-Player-Shortcuts.txt) | Kanji lookup and top shortcuts inside the Migaku player |
 
 ## Screenshots
@@ -17,7 +17,7 @@ Tampermonkey scripts for Migaku Study, dictionary shortcuts and an optional Chro
 | --- | --- |
 | [![Review history and the Collection leech finder with a Track button beside each card](screenshots/Migaku-Card-Badge.png)](screenshots/Migaku-Card-Badge.png) | [![Kanji and Track counts, a breakdown of 閉店 with editable notes and a word picker with green checkmarks](screenshots/MigakuPopupExtended.png)](screenshots/MigakuPopupExtended.png) |
 
-Select either screenshot to enlarge it. These demos use sample cards, notes and mnemonics.
+Select a screenshot to enlarge it. All demos use sample data.
 
 ## Installation and updates
 
@@ -25,20 +25,24 @@ Select either screenshot to enlarge it. These demos use sample cards, notes and 
 2. Install or update only the scripts you want. Keep only one active copy of each. Replace the old MigakuPopupExtended if it is already installed.
 3. Reload [Migaku Study](https://study.migaku.com/) and select Japanese. Reload other tabs where you use Migaku popups.
 
-Leave update checks enabled. Desktop Badge, Mobile and PopupExtended use this repository. Desktop Custom Stats follows the original author’s releases. The scripts do not run inside the native Migaku app.
+**Already installed from this GitHub project?** Leave automatic updates enabled. Both the original desktop links and the `ios/` links still work, including installs from the recent ZIP. Use **Check for userscript updates** in Tampermonkey, accept any prompt and reload the page. The old iPhone paths provide identical copies for existing installations. Each script now checks a small `.meta.js` file and downloads the corresponding `.user.js` when needed.
+
+**Installed Custom Stats from [Greasy Fork](https://greasyfork.org/scripts/532595)?** That copy follows the original author’s updates. To switch, install [this version](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Custom-Stats.user.js) once, allowing replacement. Keep one active copy. The mining list only needs Card Badge.
+
+These scripts run on the Migaku website. The native iOS app does not load browser userscripts.
 
 ### iPhone Safari
 
 1. Download [Migaku-iPhone-Update.zip](https://github.com/final-cymbal/migaku-userscripts/raw/refs/heads/main/Migaku-iPhone-Update.zip) and keep it zipped in Files.
-2. Open Tampermonkey’s dashboard, choose **Utilities**, import the ZIP and allow it to replace existing copies. Select all four to move every script to its iPhone update channel. Each keeps its existing name and namespace.
+2. Open Tampermonkey’s dashboard, choose **Utilities**, import the ZIP and allow it to replace existing copies. This is an alternative to installing the scripts individually.
 3. Allow Tampermonkey on **study.migaku.com** and reload your Study tab.
 4. Open a Japanese review card and look for **漢 Kanji** and **Track** near the top.
 
 **Migaku Mobile 2.0** applies Migaku's dark palette on the Study website. It isolates the app's automatic colour preference from phone changes and leaves saved theme and swipe settings alone. Use Migaku's own swipe option. If iOS Dark Mode still blanks the page, exclude study.migaku.com from any separate Safari darkening extension or temporarily switch iOS to Light and reload. The mobile palette stays dark even with iOS in Light.
 
-**Custom Stats 0.3.0.3** stacks charts in a single column on narrow screens. The **Decks** and **Layout** buttons sit above the charts. Tap **Layout** to edit the original grid. The compact view follows the saved order without changing your layout.
+**Custom Stats** stacks charts in a single column on narrow screens. The **Decks** and **Layout** buttons sit above the charts. Tap **Layout** to edit the original grid. The compact view follows the saved order without changing your layout.
 
-**Updating older ZIP installs** requires this import once. Older Mobile builds disabled updates, and the previous badge and stats used desktop downloads. The new [iPhone scripts](ios/) each check a small metadata file and download the portable build from this repository. Custom Stats follows the packaged version here. New upstream changes require another portable build. Keep automatic update checks enabled and allow automatic installation if desired. If raw.githubusercontent.com is blocked, import the latest ZIP again. A successful ZIP import alone does not test access to the update host.
+If an early ZIP install has updates disabled or no update URL, use the ZIP above once. If `raw.githubusercontent.com` is blocked on your network, the ZIP also works for manual updates.
 
 ### Japanese Study shortcuts on desktop and iPhone
 
@@ -83,7 +87,7 @@ Open [Collection](https://study.migaku.com/collection/) or an individual deck, t
 - **Hard** matches the badge's red dot. It uses up to ten recent attempts and requires at least five.
 - **Leeches** starts at eight lifetime failures. Edit **Min fails** to change the threshold. This filter is local to the panel and never tags or suspends cards.
 
-**Track a word from a difficult card** with Migaku Card Badge 1.5.3 on desktop or 1.5.3.1 on iPhone. In **Leeches**, **Hard** or **All reviewed**, select **Track** beside a Japanese custom or unlocked course card. This opens the same picker as in Study and works even without PopupExtended installed.
+**Track a word from a difficult card** with Migaku Card Badge. In **Leeches**, **Hard** or **All reviewed**, select **Track** beside a Japanese custom or unlocked course card. This opens the same picker as in Study and works even without PopupExtended installed.
 
 On phones, tap **Filters** for the failure threshold, minimum reviews, maximum pass rate and suspended cards. **Search** opens the keyboard only when tapped.
 
@@ -94,6 +98,28 @@ The picker preselects a single identified target if it is untracked. Keep that s
 The panel normally shows the selected language and hides suspended cards. **Last 10** shows passes out of the available recent attempts. The other rates and counts cover all saved graded attempts, including retries. A daily first-try statistic can differ.
 
 Select a custom or unlocked course card title to open Migaku’s own viewer in the existing tab. If the search results lack lesson information, the script checks the exact course item and can open the course list in the same tab. Use the card’s Back control to return to the same search, filters, sort order, page and scroll position. This state lasts while the page is running. To delete a card, use Migaku’s own delete control and confirmation in the viewer. No failure threshold changes a word or deletes a card. After a confirmed deletion Migaku may show a neighbouring card before you press Back. If Migaku's search module is unavailable, the panel uses local words or card IDs. Use **Refresh** after syncing.
+
+### Tracked words
+
+Select Japanese and open [Collection](https://study.migaku.com/collection/) → **Card stats → Tracked**. **To mine** lists words to look for during immersion. **All** shows the full tracked count. Search by form or reading, choose a group, or copy the filtered list with readings using **Copy list** (the two squares on a phone). The copy includes every matching page.
+
+| Group | Why the word appears |
+| --- | --- |
+| No card | No saved target or sentence link. Look for a first example. |
+| Hard target | At least one active target card is red. Look for another example of that word. |
+| Hard sentence | An active sentence card is red, even if all the word’s own targets are green. Check the context before mining. |
+| Watch | Mixed results, too few reviews, only easy or unrated sentence links, suspended targets, or incomplete sync. |
+| Stable | At least one active target, all active targets green and no red sentence. Lowest priority. |
+
+**To mine** combines the first three groups. Each tracked form and reading appears once. A hard target wins if both roles are hard. For example, a word with two green targets and one hard sentence goes in **Hard sentence**. Failing that sentence could be about another word. Tap the row to check individual cards and recent passes, then tap a card to open it. Back returns to the list. The checker never changes grades, tracking or cards.
+
+The same red and green thresholds as the badge apply to the latest 5–10 graded attempts. **Target** and **Sentence** count distinct linked cards across all Japanese decks, including new and suspended cards. Suspended cards do not affect difficulty. A repeated word counts once per card, with target taking precedence. Sentence counts use Migaku’s saved non-target word links. Unlinked text or a kanji inside a compound does not count as a separate match. If Migaku marks a word as having a card but its links are missing, **Check sync** keeps it in Watch.
+
+The checker builds its index locally when first opened, reusing the Card Stats snapshot. The regular card filters stay separate. Use **Refresh** after syncing or editing cards elsewhere.
+
+| Desktop | Phone |
+| --- | --- |
+| [![Tracked words on desktop with linked cards expanded](screenshots/Tracked-Desktop.png)](screenshots/Tracked-Desktop.png) | [![Phone mining list with target and sentence counts](screenshots/Tracked-Phone.png)](screenshots/Tracked-Phone.png) |
 
 ## Kanji popup
 
@@ -119,7 +145,19 @@ The preview requires the script to run at document start. If the normal warning 
 
 ## Maintenance
 
-Edit the shared word picker in [tools/tracking.js](tools/tracking.js) and the portable dashboard layout in [tools/stats-mobile.css](tools/stats-mobile.css). Bump the version of each affected desktop script before publishing. From the repository root, run `python3 tools/build.py` to embed the picker in both standalone scripts and regenerate the iPhone scripts, metadata and ZIP. Then run `python3 tools/player.py` to regenerate the player snippet from PopupExtended. The build checks that each desktop script ends with the full GPL text from [LICENSE](LICENSE). Keep that comment intact when editing. The player snippet and iPhone scripts receive the same notice automatically. The build downloads inputs pinned by SHA-256 in [tools/inputs.json](tools/inputs.json). The cache is ignored by Git. Review source changes and the pinned hashes before updating dependencies. Verify each script with `node --check` and check the archive with `python3 -m zipfile -t Migaku-iPhone-Update.zip`. Commit the generated files together with their sources.
+Edit the standalone sources in [src](src/), the shared picker in [tools/tracking.js](tools/tracking.js) and the responsive dashboard in [tools/stats-mobile.css](tools/stats-mobile.css). The Custom Stats fork is built from the pinned upstream script by [tools/build.py](tools/build.py). Bump the relevant source version there or in the affected script. Changes to the shared picker require a bump for both Card Badge and PopupExtended.
+
+Run these commands from the repository root with Python 3 and a current Node.js installation.
+
+```sh
+python3 tools/build.py
+python3 tools/player.py
+python3 tests/release.py
+node tests/mining.mjs
+for script in *.user.js; do node --check "$script" || exit 1; done
+```
+
+The build verifies [pinned inputs](tools/inputs.json) by SHA-256, bundles dependencies and licenses, and writes the root files, legacy `ios/` copies and ZIP together. Commit them in the same change. The optional player snippet is generated separately. Review upstream changes before updating dependency pins. No accounts or study data are needed to build or run the tests.
 
 Migaku's interface and internal data structures can change. Test both a new card and a repeated card, a mixed-source word, the normal dictionary tabs and a second-tab lookup after updates. The Academy and word preview features depend on the web app's loaded course and search modules. If a browser blocks these integrations, the normal KanjiAPI fallback can still work.
 
@@ -128,7 +166,7 @@ Migaku's interface and internal data structures can change. Test both a new card
 Thank you to [SebastianGuadalupe (sguadalupe)](https://github.com/SebastianGuadalupe) for both original scripts.
 
 - [MigakuPopupExtended](https://github.com/SebastianGuadalupe/MigakuPopupExtended) started from the author's GPLv3 userscript version 0.1.0. This fork adds the Academy reader and note editor, review shortcuts, tracking and word previews. The optional [local player snippet](Migaku-Player-Shortcuts.txt) adapts the popup code for the Chrome player.
-- [Migaku Custom Stats](https://github.com/SebastianGuadalupe/MigakuStats) is the original author's work. The desktop link installs [the original from Greasy Fork](https://greasyfork.org/scripts/532595). The [iPhone edition](ios/Migaku-Custom-Stats.user.js) adapts release 0.3.0 to bundle dependencies, use local rank filters and check for updates here.
-- The portable stats filters use only characters and numeric ranks from the [Migaku Kanji Addon](https://github.com/migaku-official/Migaku-Kanji-Addon). No private study records, personal notes or course stories are distributed.
+- [Migaku Custom Stats](https://github.com/SebastianGuadalupe/MigakuStats) is the original author's work. This fork adapts [the original release 0.3.0](https://greasyfork.org/scripts/532595) to bundle dependencies, use local rank filters and check for updates here.
+- The stats filters use only characters and numeric ranks from the [Migaku Kanji Addon](https://github.com/migaku-official/Migaku-Kanji-Addon). No private study records, personal notes or course stories are distributed.
 
 The userscripts and player snippet are distributed under the [GNU General Public License, version 3](LICENSE), without warranty. Each standalone script includes the full license. The iPhone ZIP also contains a separate `LICENSE` file and `THIRD-PARTY-NOTICES.txt`. Bundled libraries retain their own [copyright and license notices](THIRD-PARTY-NOTICES.txt). The [build scripts](tools/) and [pinned sources](tools/inputs.json) are available here. Migaku and its artwork belong to their respective owners.

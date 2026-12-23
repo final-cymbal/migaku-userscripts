@@ -1,6 +1,6 @@
-"""Build the portable iPhone scripts and ZIP. Run from the repository root with Python 3."""
+"""Build the universal scripts, legacy update aliases and ZIP. Run from the repository root with Python 3."""
 from pathlib import Path
-from notices import GPL, desktop_source, licensed
+from notices import GPL, licensed
 import base64, gzip, hashlib, json, os, re, sqlite3, textwrap, urllib.request, zipfile
 
 root = Path(__file__).resolve().parents[1]
@@ -9,18 +9,19 @@ cache = Path(os.environ.get('MIGAKU_BUILD_CACHE',root / '.build'))
 cache.mkdir(exist_ok=True, parents=True)
 output = root / 'ios'
 output.mkdir(exist_ok=True)
-# Ship both pickers without a cross-script dependency or an extra @require.
-shared = textwrap.indent((tools / 'tracking.js').read_text(encoding='utf-8'), '  ')
-for name in ['Migaku-Card-Badge.user.js', 'MigakuPopupExtended.user.js']:
-    path = root / name
-    original = path.read_text(encoding='utf-8')
-    begin = '  // BEGIN shared tracking (generated from tools/tracking.js)\n'
-    end = '  // END shared tracking\n'
-    if original.count(begin) != 1 or original.count(end) != 1:
-        raise ValueError(f'Missing tracking markers in {name}')
-    updated = original.split(begin)[0] + begin + shared + end + original.split(end)[1]
-    if updated != original:
-        path.write_text(updated, encoding='utf-8')
+# Inline local helpers so each script works on its own.
+def source(label):
+    code = (root / 'src' / (label + '.js')).read_text(encoding='utf-8')
+    for path, needed in [('tools/tracking.js', label != 'Migaku-Mobile'),
+                         ('src/mining.js', label == 'Migaku-Card-Badge')]:
+        marker = '  // @include ' + path
+        if code.count(marker) != int(needed):
+            raise ValueError(f'Unexpected {path} marker in {label}')
+        if needed:
+            helper = (root / path).read_text(encoding='utf-8').rstrip()
+            code = code.replace(marker, textwrap.indent(helper, '  '))
+    return code
+
 
 for filename, spec in json.loads((tools / 'inputs.json').read_text()).items():
     location = cache / filename
@@ -48,6 +49,7 @@ def replace_icon(js):
 stats=txt('stats.js')
 head,body=stats.split('// ==/UserScript==',1)
 header=replace_icon(re.sub(r'^// @(require|grant|connect)\s+.*\n','',head,flags=re.M))+'// @grant        none\n// ==/UserScript==\n'
+header = re.sub(r'(?m)^// @version +.*$', '// @version      0.3.1', header)
 # Include the results of only the three level queries, in the same order used
 # by the original script. No meanings, stories or study data are embedded.
 db=sqlite3.connect('file:'+str(cache/'kanji.db')+'?mode=ro',uri=True)
@@ -119,7 +121,7 @@ src=header+'''
 // Original Migaku Custom Stats 0.3.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Original script: https://greasyfork.org/scripts/532595
 // Upstream source: https://github.com/SebastianGuadalupe/MigakuStats
-// Modified by final-cymbal on 2026-12-22 for offline dependencies, iPhone updates and a compact mobile layout.
+// Modified by final-cymbal on 2026-12-23 for offline dependencies, shared updates and a compact mobile layout.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
 // Source and build instructions: https://github.com/final-cymbal/migaku-userscripts
@@ -146,55 +148,35 @@ assert not any(x in src for x in ('// @require','// @connect','https://cdn.jsdel
 
 portable_stats=src
 
-src=desktop_source('Migaku-Card-Badge.user.js')
-sql=(cache/'sql-asm.js').read_bytes()
+src=source('Migaku-Card-Badge')
+# Both scripts ship the same pinned SQLite engine. Put its JS loader and WASM
+# in one compressed payload, split at the exact byte offset after decompression.
+loader=(cache/'sql.min.js').read_bytes()
+sql=loader+wasm
 sha=hashlib.sha256(sql).hexdigest()
-assert sha in src
 license=(cache/'sql.license').read_text().strip()
-payload=base64.b64encode(gzip.compress(sql,compresslevel=9,mtime=0)).decode()
-wrapped="\n".join(textwrap.wrap(payload,1000))
-assert gzip.decompress(base64.b64decode(wrapped))==sql
-src=re.sub(r'^// @grant .*?\n// @grant .*?\n// @resource .*?\n','// @grant        none\n',src,flags=re.M)
-src=src.replace("const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;", "const page = window;")
-src=src.replace("const lib = GM_getResourceText('sqlite');","const lib = await embeddedSql();\n      if (session !== active) return;")
-src=src.replace('  async function load(session) {', '''  // Portable build for local Tampermonkey import. The SQL library, compressed
-  // with gzip, is included at the bottom of this script. No external @resource.
-  async function embeddedSql() {
-    const binary = atob(embeddedSqlBase64());
-    const bytes = new Uint8Array(binary.length);
-    for (let i=0; i<binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    const decoded = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-    const lib = await new Response(decoded).arrayBuffer();
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',lib));
-    if (Array.from(digest, b => b.toString(16).padStart(2, '0')).join('') !==
-        'HASH') throw new Error('library');
-    return lib;
-  }
-
-  async function load(session) {'''.replace('HASH',sha))
 assert src.strip().endswith('})();')
-src=src[:src.rindex('})();')]+'''\n  /* sql.js 1.13.0, dist/sql-asm.js from https://www.npmjs.com/package/sql.js/v/1.13.0
+src=src[:src.rindex('})();')]+'''\n  /* sql.js 1.13.0, dist/sql-wasm.min.js and sql-wasm.wasm
+  https://www.npmjs.com/package/sql.js/v/1.13.0
   '''+license.replace('\n','\n  ')+'''
   */
-  function embeddedSqlBase64() {
-    return `
-'''+wrapped+'''
-`;
+  function sqlitePackage() {
+    return {offset:'''+str(len(loader))+''', digest:"'''+sha+'''", data:'''+encode(sql)+'''};
   }
 })();
 '''
 
 
-# Keep the install identity from the old ZIP. Updates must stay on the
-# portable tracks and must not silently switch back to desktop dependencies.
-url = 'https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/ios/'
+# One identity and one pair of URLs per script. Older Tampermonkey installations
+# may pin the original URLs, so keep publishing identical files under ios/.
+url = 'https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/'
 scripts = [
-    ('Migaku-Card-Badge',src,'.1'),
-    ('Migaku-Custom-Stats',portable_stats,'.3'),
-    ('MigakuPopupExtended',desktop_source('MigakuPopupExtended.user.js'),''),
-    ('Migaku-Mobile',desktop_source('Migaku-Mobile.user.js'),''),
+    ('Migaku-Card-Badge',src),
+    ('Migaku-Custom-Stats',portable_stats),
+    ('MigakuPopupExtended',source('MigakuPopupExtended')),
+    ('Migaku-Mobile',source('Migaku-Mobile')),
 ]
-third_party = ("""Third-party software in the iPhone userscripts
+third_party = ("""Third-party software in the Migaku userscripts
 
 Card Badge embeds sql.js 1.13.0. Custom Stats includes sql.js 1.13.0,
 Vue 3.5.44, Pinia 3.0.3, Chart.js 4.5.1 (global assignment removed),
@@ -202,7 +184,7 @@ Vue 3.5.44, Pinia 3.0.3, Chart.js 4.5.1 (global assignment removed),
 Character and rank pairs come from the Migaku Kanji Addon (GPLv3).
 https://github.com/migaku-official/Migaku-Kanji-Addon
 
-Original scripts by sguadalupe, modified by final-cymbal on 2026-12-22
+Original scripts by sguadalupe, modified by final-cymbal on 2026-12-23
 https://github.com/SebastianGuadalupe/MigakuPopupExtended
 https://github.com/SebastianGuadalupe/MigakuStats
 Source, build scripts and pinned library inputs
@@ -212,10 +194,8 @@ https://github.com/final-cymbal/migaku-userscripts
 (root / 'THIRD-PARTY-NOTICES.txt').write_bytes(third_party)
 
 with zipfile.ZipFile(root/'Migaku-iPhone-Update.zip','w') as archive:
-    for label, script, extra_version in scripts:
+    for label, script in scripts:
         meta,body = replace_icon(script).split('// ==/UserScript==',1)
-        if extra_version:
-            meta = re.sub(r'(?m)^(// @version +[0-9.]+)$',r'\g<1>' + extra_version,meta)
         for tag,ext in [('updateURL','.meta.js'),('downloadURL','.user.js')]:
             meta,n = re.subn(r'(?m)^// @'+tag+r' +.*$', '// @'+tag.ljust(13)+url+label+ext,meta)
             assert n == 1
@@ -223,8 +203,9 @@ with zipfile.ZipFile(root/'Migaku-iPhone-Update.zip','w') as archive:
         title = re.search(r'(?m)^// @name +(.+)$',meta)[1]
         js = licensed(meta+'// ==/UserScript=='+body).encode('utf-8')
         check = re.sub(r'(?m)^// @icon +.*\n','',meta) + '// ==/UserScript==\n'
-        (output/(label+'.user.js')).write_bytes(js)
-        (output/(label+'.meta.js')).write_bytes(check.encode())
+        for directory in (root, output):
+            (directory/(label+'.user.js')).write_bytes(js)
+            (directory/(label+'.meta.js')).write_bytes(check.encode())
         entry = zipfile.ZipInfo(title+'.user.js')
         archive.writestr(entry,js,compress_type=zipfile.ZIP_DEFLATED,compresslevel=9)
         print(title, re.search(r'(?m)^// @version +(.+)$',meta)[1],len(js))

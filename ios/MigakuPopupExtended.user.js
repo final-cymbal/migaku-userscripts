@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.7.1
+// @version      0.7.2
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
-// @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/ios/MigakuPopupExtended.meta.js
-// @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/ios/MigakuPopupExtended.user.js
+// @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.meta.js
+// @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
 // @author       sguadalupe
 // @description  Kanji and AI shortcuts, Academy cards and notes, plus Japanese SRS kanji and live word tracking on desktop and mobile.
 // @license      GPL-3.0
@@ -22,7 +22,7 @@
 
 // Original MigakuPopupExtended 0.1.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Upstream project: https://github.com/SebastianGuadalupe/MigakuPopupExtended
-// Modified by final-cymbal on 2026-12-22. This fork adds Academy notes, review
+// Modified by final-cymbal on 2026-12-23. This fork adds Academy notes, review
 // shortcuts, word tracking, word previews and fallback handling.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
@@ -1712,7 +1712,6 @@
   }
   // SRS uses the same kanji renderer as the dictionary. No browser
   // extension popup, tap interception on words, or grading hooks required.
-  // BEGIN shared tracking (generated from tools/tracking.js)
   // SPDX-License-Identifier: GPL-3.0-only
   // Shared by Card Badge and PopupExtended. Each installed userscript works on its own.
   // These helpers run inside the Study page, using only Migaku's own Japanese word list.
@@ -1999,7 +1998,6 @@
     }
     return {dialog,title,sentence,status,choices,body,button,done,showTracking};
   }
-  // END shared tracking
 
   function installStudyTools() {
     if (!IS_STUDY || window.top !== window || document.getElementById('mpkt-study-tools')) return;

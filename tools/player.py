@@ -1,6 +1,6 @@
 from pathlib import Path
-from notices import licensed, desktop_source
-src=desktop_source('MigakuPopupExtended.user.js')
+from notices import licensed, standalone_source
+src=standalone_source('MigakuPopupExtended.user.js')
 def part(start,end): return src[src.index(start):src.index(end,src.index(start)+len(start))]
 s="""// Migaku local player · popup shortcuts. Run as a DevTools Snippet in the player.
 // Adapted from MigakuPopupExtended 0.1.0. Copyright (C) sguadalupe (SebastianGuadalupe).
