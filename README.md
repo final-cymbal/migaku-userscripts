@@ -61,17 +61,18 @@ The picker can highlight a single untracked target when it is the only word. Wit
 
 **To untrack**, tap one or more **✓ Tracked** entries in Study, card details or Card stats. Tap a marked entry again to keep it. **Done (2)** stops tracking two entries across Migaku, including other cards with the same word and reading. Dismissing the picker without pressing **Done** discards pending removals.
 
-### Open Japanese text in the iPhone app
+<a id="open-japanese-text-in-the-iphone-app"></a>
+### Find a card in the iPhone app
 
-In **MigakuPopupExtended 0.8.2**, tap the share icon beside **Track** on a review answer or an open card from Card Stats or Collection. Choose **Migaku** in the iOS Share menu to send the Japanese sentence to Migaku Clipboard. Word-only and Kanji Academy cards use the word or character. The script excludes notes, translations, media and the page URL. If Safari lacks the Share API, the button copies the text for pasting.
+In **MigakuPopupExtended 0.8.3**, tap the pencil beside **Track** on a review answer or a card opened from Card Stats or Collection. Tap **Card ID** to copy just the number, or **Japanese text** to copy the sentence, word or kanji. Paste it into the app’s Collection search. If your build doesn’t find cards by ID, use Japanese text. **Reader** opens the iOS Share menu for reading the text instead.
 
-**For editing in TestFlight**, you can make the same button open your preferred build and copy the search text in one tap. Migaku has no confirmed iOS link to a specific card. You still need to paste the text into Collection search, check the deck and select the card.
+**To copy and open your TestFlight app in one tap**
 
 1. In Apple Shortcuts, create a shortcut named **Edit in Migaku**.
-2. Add **Copy to Clipboard** and select **Shortcut Input** as the value. Then add **Open App** and choose your TestFlight copy of Migaku.
-3. On study.migaku.com in Safari, open Tampermonkey’s menu, choose **Edit in Migaku · iOS Shortcut** and confirm. Only enable this for a shortcut you created. Choose the same command again to return to the Share menu.
+2. Add **Copy to Clipboard** and select **Shortcut Input** as the value. Then add **Open App** and choose your TestFlight copy of Migaku. Leave Migaku on Collection before switching back to Safari.
+3. Tap the pencil in Safari, check **Open via Shortcut** and choose **Card ID** or **Japanese text**. Only enable this for your own shortcut. The button remembers which value to pass to [Apple Shortcuts](https://support.apple.com/guide/shortcuts/run-a-shortcut-from-a-url-apd624386f42/ios).
 
-The optional shortcut receives the Japanese text through [Apple’s Shortcuts URL](https://support.apple.com/guide/shortcuts/run-a-shortcut-from-a-url-apd624386f42/ios). Both modes leave your Study tab open.
+Migaku controls which screen resumes. If necessary, switch to Collection and paste there. This does not open the editor directly. To change the one-tap default, open a card and select **Edit in Migaku · iOS Shortcut** in Tampermonkey’s menu. Choose the new value, or uncheck **Open via Shortcut** and tap a value to return to copying. Existing 0.8.2 shortcuts keep using Japanese text until you change them.
 
 ### Chrome local player
 
