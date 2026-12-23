@@ -61,6 +61,18 @@ The picker can highlight a single untracked target when it is the only word. Wit
 
 **To untrack**, tap one or more **✓ Tracked** entries in Study, card details or Card stats. Tap a marked entry again to keep it. **Done (2)** stops tracking two entries across Migaku, including other cards with the same word and reading. Dismissing the picker without pressing **Done** discards pending removals.
 
+### Open Japanese text in the iPhone app
+
+In **MigakuPopupExtended 0.8.2**, tap the share icon beside **Track** on a review answer or an open card from Card Stats or Collection. Choose **Migaku** in the iOS Share menu to send the Japanese sentence to Migaku Clipboard. Word-only and Kanji Academy cards use the word or character. The script excludes notes, translations, media and the page URL. If Safari lacks the Share API, the button copies the text for pasting.
+
+**For editing in TestFlight**, you can make the same button open your preferred build and copy the search text in one tap. Migaku has no confirmed iOS link to a specific card. You still need to paste the text into Collection search, check the deck and select the card.
+
+1. In Apple Shortcuts, create a shortcut named **Edit in Migaku**.
+2. Add **Copy to Clipboard** and select **Shortcut Input** as the value. Then add **Open App** and choose your TestFlight copy of Migaku.
+3. On study.migaku.com in Safari, open Tampermonkey’s menu, choose **Edit in Migaku · iOS Shortcut** and confirm. Only enable this for a shortcut you created. Choose the same command again to return to the Share menu.
+
+The optional shortcut receives the Japanese text through [Apple’s Shortcuts URL](https://support.apple.com/guide/shortcuts/run-a-shortcut-from-a-url-apd624386f42/ios). Both modes leave your Study tab open.
+
 ### Chrome local player
 
 Chrome does not allow Tampermonkey on another extension’s page. For AI alone, open a dictionary popup and try **Alt + the tab number** in the local player. Count visible Migaku tabs from the left starting at 1. Sentence breakdown is normally fifth when audio, images, word explanation and example sentences are available. The added Kanji shortcut is outside Migaku’s numbering.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.8.1
+// @version      0.8.2
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.meta.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
@@ -1733,7 +1733,11 @@
       :host([data-detail]) #actions{position:static;box-shadow:none;background:none;padding:0}
       :host([data-detail]) #actions button{min-height:34px;padding:5px clamp(5px,1.7vw,12px);font-size:13px}
       @media(max-width:360px){:host([data-detail]) #actions button{font-size:12px;padding:4px}}
-      #actions[hidden]{display:none}
+      #actions[hidden],#actions button[hidden]{display:none}
+      #actions #share{background:#393568;color:#efefff;display:flex;align-items:center;justify-content:center;gap:4px;min-width:36px;padding:5px 8px}
+      #share svg{width:17px;height:19px}
+      @media(max-width:520px){:host([data-detail]) #share span{display:none}}
+      @media(max-width:360px){#actions #share{padding:4px;min-width:32px} #share span{display:none}}
       #actions button{min-height:36px;font-size:13px;padding:6px 11px;border-radius:14px}
       #actions button+button{background:#1b444a;color:#a6f5e1}
       #actions{white-space:nowrap;max-width:calc(100vw - 20px)}
@@ -1777,6 +1781,75 @@
     kanjiButton.append(createElement('span','','漢 Kanji'),' ',total,' ',academy);
     trackButton.append(createElement('span','','Track'),' ',tracked);
 
+    // iOS accepts text for Migaku Clipboard. The web card URL only goes to Safari.
+    const ios=/iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+    let shareButton, appCard, shortcut=false;
+    if (ios) {
+      shareButton=button(actions,'',shareCard);
+      shareButton.id='share';
+      shareButton.hidden=true;
+      shareButton.innerHTML='<svg aria-hidden="true" viewBox="0 0 20 22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5l4-4 4 4M10 1v13M5 8H3a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1h-2"/></svg><span>Migaku</span>';
+      const key='mpkt-ios-edit-shortcut';
+      const label=()=>shareButton.setAttribute('aria-label',shortcut
+        ? 'Run Edit in Migaku with Japanese text' : 'Share Japanese text to Migaku');
+      if (menu && _GM_getValue && _GM_setValue) {
+        try { shortcut=_GM_getValue(key,false)===true; } catch { /* Use the Share menu. */ }
+        menu('Edit in Migaku · iOS Shortcut',()=>{
+          const prompt=shortcut ? 'Switch the Migaku button back to the iOS Share menu?' :
+            'Use your own “Edit in Migaku” shortcut? Create it first with Copy Shortcut Input to Clipboard and Open App → Migaku. Each tap will pass the Japanese sentence or word to that shortcut for search.';
+          if (!window.confirm(prompt)) return;
+          try { _GM_setValue(key,!shortcut); }
+          catch { return notify('Could not save your shortcut preference.'); }
+          shortcut=!shortcut;
+          label();
+          notify(shortcut ? 'Edit in Migaku enabled. Paste into Collection search.' : 'iOS Share menu restored.');
+        });
+      }
+      label();
+    }
+    function prepareShare(node,result) {
+      if (!shareButton || current!==node || card()!==node) return;
+      const fallback=result.id && (result.sentence || result.words?.find(w=>w.target)?.dictForm);
+      appCard={node,id:result.id,deck:result.deck,stamp:result.appBack,fallback};
+      shareButton.hidden=false;
+    }
+    async function shareCard(b) {
+      const shown=appCard;
+      if (!shown || shown.node!==card() || dialog.open || b.disabled) return;
+      b.disabled=true;
+      try {
+        // Recheck the live card on the tap. No database or parser calls.
+        const live=shown.stamp || shown.id ? await wordRequest(appSource,{detail:!!shown.id}) :
+          {ready:shown.node===detailFields()};
+        if (appCard!==shown || shown.node!==card() || !live.ready ||
+            (shown.stamp ? live.stamp!==shown.stamp : live.id!==shown.id || live.deck!==shown.deck)) {
+          recount();
+          return notify('Card changed. Tap Migaku again when the card is ready.');
+        }
+        const field=selector=>{
+          const el=shown.node.querySelector(selector)?.cloneNode(true);
+          el?.querySelectorAll('rt,rp,button,script,style,svg,[hidden],[aria-hidden=true]').forEach(n=>n.remove());
+          return el?.textContent;
+        };
+        // Whitelist the example and headword. Never share the whole back, notes or a URL.
+        const text=[field('.CardSentence__inner') || field('.CardSentence'),shown.fallback,live.sentence,
+          field('.CardWord__inner') || field('.CardWord,.CourseCardHugeCharacter'),live.word]
+          .map(v=>plain(v,1200).replace(/\[[^\]]*\]/g,'').trim())
+          .find(v=>/[\p{Unified_Ideograph}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(v));
+        if (!text) return notify('No Japanese sentence or target word found on this card.');
+        if (shortcut) {
+          location.assign('shortcuts://run-shortcut?name=Edit%20in%20Migaku&input=text&text='+encodeURIComponent(text));
+        } else if (navigator.share) await navigator.share({text});
+        else {
+          await navigator.clipboard.writeText(text);
+          notify('Copied. Paste into Migaku’s card search.');
+        }
+      } catch (error) {
+        if (error.name!=='AbortError') notify('Could not share. Select the Japanese text and use Share → Migaku.');
+      } finally { b.disabled=false; }
+    }
+
     let chars=[], index, countRequest, countTimer, cardObserver;
     let parsedSide, dirty=false;
     // Keep only this side's dictionary entries. Never reuse flags or save inputs.
@@ -1784,6 +1857,8 @@
       const node=current;
       if (node && node===detailFields()) {
         const result=await wordRequest(collectionWords,{...input,detail:true,path:location.pathname},signal);
+        if (shareButton && !signal?.aborted && (result.id || (!appCard && node.querySelector('.CardSentence,.CardWord,.CourseCardHugeCharacter'))))
+          prepareShare(node,result);
         if (!signal?.aborted && node===current && card()===node && result.words) {
           chars=extractUniqueKanji(result.words.filter(w=>!w.individual).map(w=>w.dictForm).join(''));
           updateAcademy();
@@ -1794,7 +1869,8 @@
         }
         return result;
       }
-      const result=await wordRequest(studyWords,{...input,parsedSide},signal);
+      const result=await wordRequest(studyWords,{...input,parsedSide,ios},signal);
+      if (shareButton && !signal?.aborted && result.appBack) prepareShare(node,result);
       if (result.parsedSide && current===node && !signal?.aborted) parsedSide=result.parsedSide;
       return result;
     }
@@ -1829,6 +1905,7 @@
     }
     function recount(reset=true) {
       cancelCount();
+      if (reset && shareButton) { shareButton.hidden=true; appCard=null; }
       if (!current || document.hidden) return;
       if (reset && current===detailFields()) {
         chars=[];
@@ -1975,11 +2052,26 @@
     });
   }
 
+  // Synchronous page-side snapshot keeps the iOS share gesture active.
+  function appSource(channel) {
+    const send=data=>channel.dispatchEvent(new CustomEvent('mpkt-words',{detail:JSON.stringify(data)}));
+    if (JSON.parse(channel.dataset.selection).detail) {
+      const view=detailCard();
+      return send(view ? {ready:true,id:view.id,deck:view.deck} : {});
+    }
+    const s=document.getElementById('app')?.__vue_app__?.config?.globalProperties?.$pinia?._s?.get('study');
+    if (!s?.currentCard?.id || s.isAnswering || s.isUndoing || s.isAnyModalOpen ||
+        s.currentLessonCard || s.isSessionActive===false) return send({});
+    send({ready:true,stamp:JSON.stringify([s.currentCard.id,s.studyCardKey,s.cardSide]),
+      sentence:s.currentCardSentence || s.currentCard.sentence,
+      word:s.currentCard.char || s.currentCardWord || s.currentCard.targetWord});
+  }
+
   // Runs on Study only. Use Migaku's own tokens and tracking API. A save is
   // accepted only for a token that still belongs to this same visible card.
   async function studyWords(channel) {
-    let parsedSide;
-    const reply = data => channel.dispatchEvent(new CustomEvent('mpkt-words',{detail:JSON.stringify({...data,parsedSide})}));
+    let parsedSide,appBack;
+    const reply = data => channel.dispatchEvent(new CustomEvent('mpkt-words',{detail:JSON.stringify({...data,parsedSide,appBack})}));
     try {
       const input = JSON.parse(channel.dataset.selection);
       const fields = document.querySelectorAll('#study-content .StudyCard__fields,#study-content .CourseStudyCard__fields');
@@ -1993,6 +2085,8 @@
         store?.isSessionActive!==false && start===stamp() && node.innerText===visibleText;
       if (!valid() || (input.change && (!store?.currentCard?.id || start!==input.stamp)))
         return reply({error:'The card has changed. Open the picker again.'});
+      if (input.ios && store?.currentCard?.id && !node.classList.contains('--front') &&
+          /^(0|back)$/i.test(String(store.cardSide))) appBack=start;
       const {words,add,parse,individuals,resolve}=trackingWords();
       const elements=new Map();
       const japanese=/[\p{Unified_Ideograph}\p{Script=Hiragana}\p{Script=Katakana}]/u;
