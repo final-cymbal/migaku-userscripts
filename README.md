@@ -7,7 +7,7 @@ Four independent Tampermonkey scripts for desktop and mobile browsers, plus an o
 | [Migaku Card Badge](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Card-Badge.user.js) | Review counts, a leech finder, word tracking and a [mining list](#tracked-words) in Collection |
 | [MigakuPopupExtended](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js) | Academy notes and links, dictionary shortcuts, kanji counts and word tracking during reviews |
 | [Migaku Mobile](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Mobile.user.js) | A fixed dark palette on touch devices, independent of the iOS appearance setting |
-| [Migaku Custom Stats](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Custom-Stats.user.js) | Charts by sguadalupe, with bundled dependencies and a compact mobile dashboard |
+| [Migaku Custom Stats](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Custom-Stats.user.js) | Charts by sguadalupe, with a two-week review forecast and compact mobile dashboard |
 | [iPhone ZIP with all four scripts](https://github.com/final-cymbal/migaku-userscripts/raw/refs/heads/main/Migaku-iPhone-Update.zip) | The same scripts as above in a single Tampermonkey import |
 | [Local player snippet](Migaku-Player-Shortcuts.txt) | Kanji lookup and top shortcuts inside the Migaku player |
 
@@ -43,6 +43,20 @@ These scripts run on the Migaku website. The native iOS app does not load browse
 **Custom Stats** starts its chart libraries when you first open Statistics. It stacks charts in a single column on narrow screens. The **Decks** and **Layout** buttons sit above the charts. Tap **Layout** to edit the original grid. The compact view follows the saved order without changing your layout.
 
 If an early ZIP install has updates disabled or no update URL, use the ZIP above once. If `raw.githubusercontent.com` is blocked on your network, the ZIP also works for manual updates.
+
+### How many cards will I see next week?
+
+In **Statistics → Cards Due**, **In 7 days** estimates distinct cards on that specific day. The bars and cumulative total show the current schedule. The purple line estimates daily cards for up to 14 days. Tap or hover over a day to see the estimated number of reviews including same-day retries.
+
+Choose a pace beside the pass rate. This only changes the forecast.
+
+- **Started/day** uses your recent first studies, including Academy cards. This is the default.
+- **Added/day** assumes you start cards as fast as you create them. Like Cards Added, it excludes course imports.
+- **No new cards** models a break from starting cards. Previously started cards can still return.
+
+The selected deck and language determine the sample. The pass rate and daily averages use the last 14 complete study days, including days with no new cards. A returning card that failed at least once that day counts as a fail. For each day ahead, the forecast looks at up to 28 days of past examples with enough follow-up. It measures how often cards came back after a pass, a fail or a first study, taking the previous interval into account.
+
+The estimate assumes you clear today's remaining cards and overdue work, then study daily. Changes to your schedule or a small history can make it less reliable. With fewer than 14 recent graded card-days or less than a week of follow-up, only the schedule appears. The calculation runs locally and leaves Migaku's scheduling alone.
 
 ### Japanese Study shortcuts on desktop and iPhone
 
@@ -187,6 +201,7 @@ python3 tools/build.py
 python3 tools/player.py
 python3 tests/release.py
 python3 tests/snapshot.py
+node tests/forecast.mjs
 node tests/mining.mjs
 node tests/tracking.mjs
 for script in *.user.js; do node --check "$script" || exit 1; done
@@ -201,7 +216,7 @@ Migaku's interface and internal data structures can change. Test both a new card
 Thank you to [SebastianGuadalupe (sguadalupe)](https://github.com/SebastianGuadalupe) for both original scripts.
 
 - [MigakuPopupExtended](https://github.com/SebastianGuadalupe/MigakuPopupExtended) started from the author's GPLv3 userscript version 0.1.0. This fork adds the Academy reader and note editor, review shortcuts, tracking and word previews. The optional [local player snippet](Migaku-Player-Shortcuts.txt) adapts the popup code for the Chrome player.
-- [Migaku Custom Stats](https://github.com/SebastianGuadalupe/MigakuStats) is the original author's work. This fork adapts [the original release 0.3.0](https://greasyfork.org/scripts/532595) to bundle dependencies, use local rank filters and check for updates here.
+- [Migaku Custom Stats](https://github.com/SebastianGuadalupe/MigakuStats) is the original author's work. This fork adapts [the original release 0.3.0](https://greasyfork.org/scripts/532595) to bundle dependencies, use local rank filters, forecast review loads and check for updates here.
 - The stats filters use only characters and numeric ranks from the [Migaku Kanji Addon](https://github.com/migaku-official/Migaku-Kanji-Addon). No private study records, personal notes or course stories are distributed.
 
 The userscripts and player snippet are distributed under the [GNU General Public License, version 3](LICENSE), without warranty. Each standalone script includes the full license. The iPhone ZIP also contains a separate `LICENSE` file and `THIRD-PARTY-NOTICES.txt`. Bundled libraries retain their own [copyright and license notices](THIRD-PARTY-NOTICES.txt). The [build scripts](tools/) and [pinned sources](tools/inputs.json) are available here. Migaku and its artwork belong to their respective owners.

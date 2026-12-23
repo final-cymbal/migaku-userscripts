@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Custom Stats
 // @namespace    http://tampermonkey.net/
-// @version      0.3.2
+// @version      0.4.0
 // @author       sguadalupe
 // @description  More stats for Migaku Memory.
 // @license      GPL-3.0
@@ -17,7 +17,7 @@
 // Original Migaku Custom Stats 0.3.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Original script: https://greasyfork.org/scripts/532595
 // Upstream source: https://github.com/SebastianGuadalupe/MigakuStats
-// Modified by final-cymbal on 2026-12-23 for offline dependencies, shared updates and a compact mobile layout.
+// Modified by final-cymbal on 2026-12-23 for offline dependencies, shared updates, compact mobile layout and review forecasts.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
 // Source and build instructions: https://github.com/final-cymbal/migaku-userscripts
@@ -5243,6 +5243,223 @@ line.match(/(\w+\.vue[?:])/)
       return null;
     }
   }
+  // SPDX-License-Identifier: GPL-3.0-only
+  // One row per active card and study day. Any failure makes the day a fail,
+  // just like Custom Stats. Introductions have their own return pattern.
+  const forecastDaysAhead = 14;
+  const paceDays = 14;
+  const sampleDays = 28;
+  // Cards already scheduled a week from now rarely have a one-day interval.
+  // Match them to past study gaps of a similar length before estimating returns.
+  const gaps = [1, 3, 7, 19, Infinity];
+  const gapGroup = days => gaps.findIndex(limit => days <= limit);
+  const series = () => Array(forecastDaysAhead + 1).fill(0);
+
+  function readForecast(db, language, deckId, date, today) {
+    const all = deckId === APP_SETTINGS.DEFAULT_DECK_ID;
+    const filter = `JOIN deck d ON d.id = c.deckId
+      WHERE d.lang = ? AND d.del = 0 AND c.del = 0 AND c.seedDel = 0 AND c.suspended = 0
+      ${all ? '' : 'AND c.deckId = ?'}`;
+    const query = (sql, ...args) =>
+      db.exec(sql, [language, ...(all ? [] : [deckId]), ...args])[0]?.values || [];
+    const boundary = offset => {
+      const d = new Date(date);
+      d.setDate(d.getDate() + offset);
+      return d.setHours(STUDY_ROLLOVER_HOUR, 0, 0, 0);
+    };
+    try {
+      const days = query(`SELECT CAST(r.cardId AS TEXT), r.day, MIN(r.type), COUNT(*)
+        FROM review r JOIN card c ON c.id = r.cardId ${filter}
+        AND r.del = 0 AND r.type IN (0,1,2) AND r.day BETWEEN ? AND ?
+        GROUP BY r.cardId, r.day ORDER BY r.cardId, r.day`,
+        today - sampleDays - forecastDaysAhead - gaps.at(-2), today);
+      // Keep unstudied additions separate from actual starts (including Academy).
+      const [[added]] = query(`SELECT COUNT(*) FROM card c ${filter}
+        AND (c.lessonId IS NULL OR c.lessonId = '') AND c.created >= ? AND c.created < ?`,
+        boundary(-paceDays), boundary(0));
+      const scheduled = gaps.map(series);
+      for (const [due, interval, count] of query(`SELECT c.balancedDue, c.interval, COUNT(*)
+        FROM card c ${filter} AND c.interval > 0 AND c.balancedDue > 0 AND c.balancedDue <= ?
+        GROUP BY c.balancedDue, c.interval`, today + forecastDaysAhead)) {
+        scheduled[gapGroup(interval)][Math.max(0, due - today)] += count;
+      }
+      return fitForecast(days, today, added, scheduled);
+    } catch (error) {
+      logger.warn("Cards Due forecast unavailable", error);
+      return null; // Never hide the original scheduled chart on a schema change.
+    }
+  }
+
+  // Measure the chance of seeing the same card on each subsequent day, not
+  // merely its next interval. Only originally scheduled cards and new starts
+  // seed a forecast. A predicted return must never seed another return.
+  function fitForecast(days, today, added, scheduled) {
+    const cohort = () => ({ recent: 0, seen: series(), cards: series(), reviews: series() });
+    const groups = gaps.map(() => [cohort(), cohort()]); // fail, pass
+    const fresh = cohort();
+    let startedToday = 0, oldest = 0;
+    for (let i = 0; i < days.length; i++) {
+      const [id, day, type] = days[i];
+      const age = today - day;
+      if (!age) {
+        if (type === 0) startedToday++;
+        continue;
+      }
+      if (age < 0 || age > sampleDays + forecastDaysAhead) continue;
+      oldest = Math.max(oldest, age);
+      const prev = days[i - 1];
+      const gap = prev && prev[0] === id ? day - prev[1] : Infinity;
+      const g = type === 0 ? fresh : groups[gapGroup(gap)][type - 1];
+      if (age <= paceDays) g.recent++;
+      // Use up to 28 complete, observable source days for each lag. Count a
+      // missing return as zero, but never treat an unfinished day as a miss.
+      for (let lag = Math.max(0, age - sampleDays); lag <= forecastDaysAhead && lag < age; lag++)
+        g.seen[lag]++;
+      for (let j = i; j < days.length && days[j][0] === id; j++) {
+        const lag = days[j][1] - day;
+        if (lag > forecastDaysAhead || lag >= age) break;
+        if (age - lag > sampleDays) continue;
+        g.cards[lag]++;
+        g.reviews[lag] += days[j][3];
+      }
+    }
+    const fails = groups.reduce((sum, [fail]) => sum + fail.recent, 0);
+    const passes = groups.reduce((sum, [, ok]) => sum + ok.recent, 0);
+    if (oldest <= 7 || passes + fails < 14) return null;
+    const pass = passes / (passes + fails);
+    const n = Math.min(forecastDaysAhead, oldest - 1);
+    const cards = series(), reviews = series();
+    // Blend small groups towards the deck's recent pass rate. When there is
+    // no history for an outcome, borrow the closest group with observations.
+    for (const [k, [failed, passed]] of groups.entries()) {
+      const rate = (passed.recent + 10 * pass) / (failed.recent + passed.recent + 10);
+      const due = scheduled[k];
+      const nearest = groups.map((_, i) => i).sort((a, b) => Math.abs(a - k) - Math.abs(b - k));
+      for (let lag = 0; lag <= n; lag++) {
+        for (const [outcome, weight] of [[0, 1 - rate], [1, rate]]) {
+          const match = nearest.find(i => groups[i][outcome].seen[lag]);
+          const g = groups[match ?? k][outcome];
+          const chance = g.seen[lag] ? g.cards[lag] / g.seen[lag] : 0;
+          const attempts = g.seen[lag] ? g.reviews[lag] / g.seen[lag] : 0;
+          for (let day = lag; day <= n; day++) {
+            const base = due[day - lag] * weight;
+            cards[day] += lag ? base * chance : base;
+            reviews[day] += base * (lag ? attempts : Math.max(1, attempts));
+          }
+        }
+      }
+    }
+    return {
+      pass, started: fresh.recent / paceDays, added: added / paceDays, startedToday,
+      cards: cards.slice(0, n + 1), reviews: reviews.slice(0, n + 1),
+      newCards: fresh.cards.map((v, i) => i ? v / (fresh.seen[i] || 1) : 1),
+      newReviews: fresh.reviews.map((v, i) => v / (fresh.seen[i] || 1) || (i ? 0 : 1))
+    };
+  }
+
+  function projectDue(model, mode) {
+    if (!model) return null;
+    const pace = mode === "none" ? 0 : model[mode];
+    const cards = model.cards.slice(), reviews = model.reviews.slice();
+    for (let day = 0; day < cards.length; day++) {
+      // Today's completed studies already have new due dates in the schedule.
+      const starts = day ? pace : Math.max(0, pace - model.startedToday);
+      for (let lag = 0; day + lag < cards.length; lag++) {
+        cards[day + lag] += starts * model.newCards[lag];
+        reviews[day + lag] += starts * model.newReviews[lag];
+      }
+    }
+    // The forecast starts tomorrow. Today's bar keeps its original meaning.
+    cards[0] = reviews[0] = null;
+    return { cards: cards.map(v => v === null ? null : Math.round(v)),
+             reviews: reviews.map(v => v === null ? null : Math.round(v)) };
+  }
+  // SPDX-License-Identifier: GPL-3.0-only
+  // Only mounted inside the Cards Due widget. Switching scenarios reuses the
+  // same aggregates and never changes Migaku's deck or scheduling settings.
+  function useDueForecast(stats) {
+    const key = "migaku-due-pace";
+    const mode = vue.ref("started");
+    try {
+      const saved = localStorage.getItem(key);
+      if (["added", "none"].includes(saved)) mode.value = saved;
+    } catch {}
+    const estimate = vue.computed(() => projectDue(stats.value?.forecast, mode.value));
+    function summary() {
+      const { h } = vue;
+      const data = stats.value;
+      if (!data) return null;
+      const model = data.forecast;
+      const day = 7;
+      const scheduled = `${data.counts[day] || 0} scheduled`;
+      if (!model) return h("div", { class: "MCS__forecast" },
+        `In 7 days · ${scheduled} · Forecast needs more history`);
+      const pace = value => value.toLocaleString(undefined, { maximumFractionDigits: 1 });
+      return h("div", { class: "MCS__forecast" }, [
+        h("div", { class: "MCS__outlook", title: data.labels[day] }, [
+          "In 7 days ",
+          h("strong", `~${estimate.value.cards[day]} cards`),
+          h("span", scheduled)
+        ]),
+        h("div", { class: "MCS__pace" }, [
+          h("span", `${Math.round(model.pass * 100)}% pass · ${paceDays}d`),
+          h("select", {
+            "aria-label": "New cards per day for the forecast",
+            title: "Use daily averages from the last 14 complete days or pause new cards",
+            value: mode.value,
+            onChange(event) {
+              mode.value = event.target.value;
+              saveSetting(key, mode.value);
+            }
+          }, [
+            h("option", { value: "started" }, `${pace(model.started)} started/day`),
+            h("option", { value: "added" }, `${pace(model.added)} added/day`),
+            h("option", { value: "none" }, "No new cards")
+          ])
+        ])
+      ]);
+    }
+    function line(color) {
+      return {
+        label: "Forecast", type: "line", data: estimate.value.cards,
+        stack: "forecast", yAxisID: "y", order: 0, borderColor: color,
+        backgroundColor: color, borderWidth: 2, pointRadius: 1.5,
+        pointHoverRadius: 4, fill: false
+      };
+    }
+    function footer(items) {
+      const day = items[0]?.dataIndex;
+      const count = stats.value?.counts[day];
+      if (count == null) return "";
+      const scheduled = `Scheduled: ${count}`;
+      const attempts = estimate.value?.reviews[day];
+      return attempts == null || !items.some(i => i.dataset.stack === "forecast")
+        ? scheduled : [scheduled, `~${attempts} reviews incl. retries`];
+    }
+    function options(config, compact) {
+      const { x, y, y1 } = config.scales;
+      if (compact) {
+        y.title.display = y1.title.display = x.title.display = false;
+        Object.assign(config.plugins.legend.labels, {
+          boxWidth: 8, boxHeight: 8, padding: 8, font: { size: 11 },
+          generateLabels(chart) {
+            return chart_js.Chart.defaults.plugins.legend.labels.generateLabels(chart)
+              .map(label => label.text === "Cumulative Cards" ? { ...label, text: "Cumulative" } : label);
+          }
+        });
+      }
+      // Keep +7 aligned with the summary. Tooltips retain the full date.
+      if (stats.value?.labels.length <= 31) {
+        x.title.display = false;
+        Object.assign(x.ticks, {
+          minRotation: 0, maxRotation: 0, autoSkip: false,
+          callback: value => value % 7 ? null : value ? `+${value}d` : "Today"
+        });
+      }
+      return config;
+    }
+    return { estimate, summary, line, footer, options };
+  }
   async function fetchDueStats(language, deckId = APP_SETTINGS.DEFAULT_DECK_ID, periodId = "1 Month") {
     try {
       const db = await loadDatabase();
@@ -5273,7 +5490,7 @@ line.match(/(\w+\.vue[?:])/)
         } catch (err) {
           logger.warn("MAX(due) query failed, falling back to default range", err);
         }
-        endDayNumber = typeof maxDue === "number" ? maxDue : currentDayNumber + forecastDays - 1;
+        endDayNumber = Math.max(maxDue || 0, currentDayNumber + forecastDaysAhead);
       } else if (periodId === "1 Year") {
         const endDate = new Date(currentDate);
         endDate.setFullYear(endDate.getFullYear() + 1);
@@ -5323,7 +5540,7 @@ line.match(/(\w+\.vue[?:])/)
         while (lastNonZeroIndex >= 0 && counts[lastNonZeroIndex] === 0) {
           lastNonZeroIndex--;
         }
-        const extraDays = 5;
+        const extraDays = Math.max(5, forecastDaysAhead - lastNonZeroIndex);
         lastNonZeroIndex = Math.min(lastNonZeroIndex + extraDays, counts.length - 1);
         if (lastNonZeroIndex >= 0) {
           labels.splice(lastNonZeroIndex + 1);
@@ -5332,7 +5549,8 @@ line.match(/(\w+\.vue[?:])/)
           counts.splice(lastNonZeroIndex + 1);
         }
       }
-      return { labels, counts, knownCounts, learningCounts };
+      const forecast = readForecast(db, language, deckId, currentDate, currentDayNumber);
+      return { labels, counts, knownCounts, learningCounts, forecast };
     } catch (error) {
       logger.error("Error fetching due stats:", error);
       return null;
@@ -7476,11 +7694,14 @@ line.match(/(\w+\.vue[?:])/)
       const language = vue.computed(() => appStore.language);
       const selectedDeckId = vue.computed(() => appStore.selectedDeckId);
       const periodId = vue.computed(() => dueStatsStore.periodId);
+      const outlook = useDueForecast(dueStats);
+      const compactDue = vue.ref(false);
       const cardsDueContainer = vue.ref(null);
       const shouldHideDates = vue.ref(false);
       const shouldHideLateralLabels = vue.ref(false);
       function checkResize() {
         if (!cardsDueContainer.value) return;
+        compactDue.value = cardsDueContainer.value.clientWidth < 480;
         let hideDates = false;
         const cardsDueCard = cardsStore.cards.find((c2) => c2.item.i === "CardsDue");
         if (cardsDueCard && cardsDueCard.item.h <= 5) {
@@ -7597,10 +7818,11 @@ line.match(/(\w+\.vue[?:])/)
           yAxisID: "y1",
           order: 1
         });
+        if (outlook.estimate.value) datasets.push(outlook.line(themeColors.value.accent1));
         return { labels, datasets };
       });
       const chartOptions = vue.computed(() => {
-        return {
+        return outlook.options({
           responsive: true,
           maintainAspectRatio: false,
           animation: {
@@ -7680,6 +7902,7 @@ line.match(/(\w+\.vue[?:])/)
                 label: function(context) {
                   const datasetLabel = context.dataset.label || "";
                   const value = context.parsed.y;
+                  if (context.dataset.stack === "forecast") return `Forecast: ~${value} cards`;
                   const cumulativeCounts = context.chart.data.datasets.find(
                     (ds) => ds.label === "Cumulative Cards"
                   )?.data || [];
@@ -7687,10 +7910,7 @@ line.match(/(\w+\.vue[?:])/)
                   const percentage = total > 0 ? (value / total * 100).toFixed(1) : "0.0";
                   return `${datasetLabel}: ${value} (${percentage}%)`;
                 },
-                footer: function(context) {
-                  const values = context.filter((i2) => !i2.dataset.label.includes("Cumulative")).map((i2) => i2.parsed.y);
-                  return values.length > 0 ? `Total: ${values.reduce((a2, b2) => a2 + b2, 0)}` : "";
-                }
+                footer: outlook.footer
               },
               backgroundColor: themeColors.value.backgroundElevation2,
               titleFontColor: themeColors.value.textColor,
@@ -7704,7 +7924,7 @@ line.match(/(\w+\.vue[?:])/)
               titleColor: themeColors.value.textColor
             }
           }
-        };
+        }, compactDue.value);
       });
       return (_ctx, _cache) => {
         return vue.openBlock(), vue.createElementBlock("div", vue.normalizeProps({
@@ -7717,6 +7937,7 @@ line.match(/(\w+\.vue[?:])/)
             [componentHash.value || ""]: true,
             class: "UiTypo UiTypo__heading3 -heading Statistic__title"
           }), " Cards Due ", 16),
+          vue.createVNode(outlook.summary),
           vue.createElementVNode("div", _hoisted_1$9, [
             dueStats.value && dueStats.value.labels && dueStats.value.counts && !isLoading.value && !error.value ? (vue.openBlock(), vue.createBlock(vue.unref(Bar), {
               key: 0,
@@ -11333,7 +11554,7 @@ line.match(/(\w+\.vue[?:])/)
   });
   const App = _export_sfc(_sfc_main, [["__scopeId", "data-v-8cb82243"]]);
   const integrationCss = "#migaku-custom-stats-vue-container{width:100%;min-width:0;padding-bottom:100px}#migaku-custom-stats-vue-container .Statistic__card{box-sizing:border-box;width:100%;height:100%;max-width:none;border-radius:16px;padding:24px}#migaku-custom-stats-vue-container .Statistic__title{margin:0 0 16px}#original-stats-card-container{height:100%}#migaku-custom-stats-vue-container[data-mcs-page=modern] .Statistic__card{background:var(--background-elevation-2);border-radius:var(--mcs-card-radius, 28px);padding:var(--mcs-card-padding, 24px);box-shadow:var(--mcs-card-shadow, none)}#original-streak-hero-container{height:100%;background:transparent}#migaku-custom-stats-vue-container [data-card-id=StreakHero]{background:transparent;border:none;box-shadow:none}#migaku-custom-stats-vue-container[data-mcs-page=modern] [data-card-id=NativeStats] .NativeStatsCard{border-radius:var(--mcs-card-radius, 28px)}#migaku-custom-stats-vue-container[data-mcs-page=modern] .StatisticV2__activityCard{min-height:100%;box-sizing:border-box;display:flex;flex-direction:column}#migaku-custom-stats-vue-container[data-mcs-page=modern] .StatisticV2__heatmap{flex:1 0 auto}#migaku-custom-stats-vue-container[data-mcs-page=modern] .deck-selector .UiButton__icon{color:var(--accent-1, #b272ff)}#migaku-custom-stats-vue-container[data-mcs-page=modern] .MCS__shuffle-button .UiButton__icon{color:#00c7a4}#migaku-custom-stats-vue-container[data-mcs-page=modern] .MCS__undo-button .UiButton__icon{color:#fba335}#migaku-custom-stats-vue-container[data-mcs-page=modern] .MCS__add-button .UiButton__icon{color:#fe4670}#migaku-custom-stats-vue-container[data-mcs-page=modern] .MCS__menu-fab .UiButton__icon{color:#fff}";
-  importCSS(integrationCss + "/* SPDX-License-Identifier: GPL-3.0-only\n   Compact reading view only. Keep the original grid and its saved coordinates in edit mode. */\n@media (max-width: 680px) {\n  #migaku-custom-stats-vue-container { padding-bottom: 24px }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child {\n    gap: 8px !important;\n    margin-bottom: 6px !important;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child > .MCS__floating-button {\n    position: relative !important;\n    inset: auto !important;\n    display: flex;\n    align-items: center;\n    justify-content: center;\n    gap: 5px;\n    flex: 1;\n    width: auto;\n    font-size: 13px;\n    padding: 3px 8px;\n    min-height: 38px;\n    height: auto;\n    border-radius: 12px;\n    color: inherit;\n    background: var(--background-elevation-2, #8882cf20);\n    z-index: auto !important;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child > button .UiButton__icon {\n    position: static;\n    transform: none;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) .deck-selector::after { content: \"Decks\" }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) .MCS__shuffle-button::after { content: \"Layout\" }\n  #migaku-custom-stats-vue-container .vgl-layout:not(:has(.-no-events)) {\n    display: flex;\n    flex-direction: column;\n    gap: 10px;\n    height: auto !important;\n  }\n  #migaku-custom-stats-vue-container .vgl-layout:not(:has(.-no-events)) > .vgl-item:not(.vgl-item--placeholder) {\n    position: relative !important;\n    inset: auto !important;\n    flex: none;\n    width: 100% !important;\n    height: auto !important;\n    transform: translate(0,0) !important;\n    transition: none;\n    touch-action: auto;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) .Statistic__card {\n    padding: 10px 12px;\n    height: auto;\n    min-height: 0;\n    border-radius: 16px;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content .Statistic__title {\n    margin: 0 36px 6px 0;\n    font-size: 16px;\n    line-height: 28px;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content .MCS__floating-button {\n    top: 4px !important;\n    right: 6px !important;\n    width: 38px;\n    height: 38px;\n    min-height: 0;\n    padding: 5px;\n    color: inherit;\n    background: transparent;\n  }\n  #migaku-custom-stats-vue-container [data-card-id]:is([data-card-id=\"CardsDue\"],[data-card-id=\"ReviewHistory\"],[data-card-id=\"ReviewIntervals\"],[data-card-id=\"TimeChart\"],[data-card-id=\"KnownWordHistory\"]) .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: 198px !important;\n    min-width: 0 !important;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"WordCount\"] .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: auto !important;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount,.MCS__character-chart) {\n    width: 100%;\n    margin: 0;\n    gap: 6px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) {\n    width: 100%;\n    font-size: 13px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) > div {\n    display: flex;\n    flex-wrap: wrap;\n    justify-content: center;\n    gap: 2px 10px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) span+span {\n    margin-left: 3px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__piechart,.MCS__character-stats__chart) {\n    width: 100%;\n    height: 128px;\n    min-width: 0;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"CharacterStats\"] .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: clamp(390px,63dvh,540px) !important;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"StudyStatistics\"] .Statistic__title + div { padding: 0 !important }\n  #migaku-custom-stats-vue-container .MCS__study-grid {\n    grid-template-columns: repeat(2, minmax(0,1fr));\n    gap: 6px;\n    margin: 4px 0 10px;\n  }\n  #migaku-custom-stats-vue-container .MCS__stat-box { padding: 7px 4px }\n  #migaku-custom-stats-vue-container .MCS__stat-label { font-size: 12px; line-height: 1.3 }\n  #migaku-custom-stats-vue-container .MCS__stat-value { font-size: 18px; margin-bottom: 2px }\n  #migaku-custom-stats-vue-container .UiTypo__heading4 { font-size: 14px; margin: 6px 0 0 }\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) .NativeStatsCard,\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) :is(#original-stats-card-container,#original-streak-hero-container) {\n    height: auto;\n  }\n  #migaku-custom-stats-vue-container .MCS__character-chart { margin-bottom: 10px }\n  #migaku-custom-stats-vue-container .MCS__character-grid { grid-auto-rows: max-content; align-content: start; gap: 6px }\n  #migaku-custom-stats-vue-container .NativeStatsCard .StatisticV2__activityCard {\n    padding: 12px;\n    min-height: auto;\n  }\n}\n");
+  importCSS(integrationCss + "/* SPDX-License-Identifier: GPL-3.0-only\n   Compact reading view only. Keep the original grid and its saved coordinates in edit mode. */\n@media (max-width: 680px) {\n  #migaku-custom-stats-vue-container { padding-bottom: 24px }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child {\n    gap: 8px !important;\n    margin-bottom: 6px !important;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child > .MCS__floating-button {\n    position: relative !important;\n    inset: auto !important;\n    display: flex;\n    align-items: center;\n    justify-content: center;\n    gap: 5px;\n    flex: 1;\n    width: auto;\n    font-size: 13px;\n    padding: 3px 8px;\n    min-height: 38px;\n    height: auto;\n    border-radius: 12px;\n    color: inherit;\n    background: var(--background-elevation-2, #8882cf20);\n    z-index: auto !important;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child > button .UiButton__icon {\n    position: static;\n    transform: none;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) .deck-selector::after { content: \"Decks\" }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) .MCS__shuffle-button::after { content: \"Layout\" }\n  #migaku-custom-stats-vue-container .vgl-layout:not(:has(.-no-events)) {\n    display: flex;\n    flex-direction: column;\n    gap: 10px;\n    height: auto !important;\n  }\n  #migaku-custom-stats-vue-container .vgl-layout:not(:has(.-no-events)) > .vgl-item:not(.vgl-item--placeholder) {\n    position: relative !important;\n    inset: auto !important;\n    flex: none;\n    width: 100% !important;\n    height: auto !important;\n    transform: translate(0,0) !important;\n    transition: none;\n    touch-action: auto;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) .Statistic__card {\n    padding: 10px 12px;\n    height: auto;\n    min-height: 0;\n    border-radius: 16px;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content .Statistic__title {\n    margin: 0 36px 6px 0;\n    font-size: 16px;\n    line-height: 28px;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content .MCS__floating-button {\n    top: 4px !important;\n    right: 6px !important;\n    width: 38px;\n    height: 38px;\n    min-height: 0;\n    padding: 5px;\n    color: inherit;\n    background: transparent;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .MCS__card-content:not(.-no-events) .Statistic__card > div:last-child,\n  #migaku-custom-stats-vue-container [data-card-id]:is([data-card-id=\"ReviewHistory\"],[data-card-id=\"ReviewIntervals\"],[data-card-id=\"TimeChart\"],[data-card-id=\"KnownWordHistory\"]) .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: 198px !important;\n    min-width: 0 !important;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"WordCount\"] .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: auto !important;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount,.MCS__character-chart) {\n    width: 100%;\n    margin: 0;\n    gap: 6px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) {\n    width: 100%;\n    font-size: 13px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) > div {\n    display: flex;\n    flex-wrap: wrap;\n    justify-content: center;\n    gap: 2px 10px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) span+span {\n    margin-left: 3px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__piechart,.MCS__character-stats__chart) {\n    width: 100%;\n    height: 128px;\n    min-width: 0;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"CharacterStats\"] .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: clamp(390px,63dvh,540px) !important;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"StudyStatistics\"] .Statistic__title + div { padding: 0 !important }\n  #migaku-custom-stats-vue-container .MCS__study-grid {\n    grid-template-columns: repeat(2, minmax(0,1fr));\n    gap: 6px;\n    margin: 4px 0 10px;\n  }\n  #migaku-custom-stats-vue-container .MCS__stat-box { padding: 7px 4px }\n  #migaku-custom-stats-vue-container .MCS__stat-label { font-size: 12px; line-height: 1.3 }\n  #migaku-custom-stats-vue-container .MCS__stat-value { font-size: 18px; margin-bottom: 2px }\n  #migaku-custom-stats-vue-container .UiTypo__heading4 { font-size: 14px; margin: 6px 0 0 }\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) .NativeStatsCard,\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) :is(#original-stats-card-container,#original-streak-hero-container) {\n    height: auto;\n  }\n  #migaku-custom-stats-vue-container .MCS__character-chart { margin-bottom: 10px }\n  #migaku-custom-stats-vue-container .MCS__character-grid { grid-auto-rows: max-content; align-content: start; gap: 6px }\n  #migaku-custom-stats-vue-container .NativeStatsCard .StatisticV2__activityCard {\n    padding: 12px;\n    min-height: auto;\n  }\n}\n\n\n/* Allow room for the forecast without changing saved widget dimensions. */\n#migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .Statistic__card {\n  display: flex;\n  flex-direction: column;\n  align-items: stretch;\n}\n#migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .Statistic__card > div:last-child {\n  min-height: 0;\n  flex: 1 1 auto;\n}\n#migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .Statistic__title {\n  margin-bottom: 4px;\n}\n.MCS__forecast, .MCS__outlook, .MCS__pace {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 1px 8px;\n}\n.MCS__forecast {\n  justify-content: space-between;\n  flex: none;\n  font: 500 13px/1.5 system-ui, sans-serif;\n  margin-bottom: 4px;\n  font-variant-numeric: tabular-nums;\n}\n.MCS__forecast span { opacity: .8 }\n.MCS__outlook strong { font-size: 15px }\n.MCS__pace select {\n  -webkit-appearance: none;\n  appearance: none;\n  font: inherit;\n  color: inherit;\n  background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 12px center / 5px 5px no-repeat,\n              linear-gradient(135deg, currentColor 50%, transparent 50%) right 7px center / 5px 5px no-repeat,\n              #8882cf22;\n  border: 1px solid #8882cf66;\n  border-radius: 9px;\n  min-height: 32px;\n  padding: 2px 24px 2px 8px;\n  cursor: pointer;\n}\n.MCS__pace option { background: Canvas; color: CanvasText }\n\n@media (min-width: 681px) {\n  #migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .MCS__floating-button {\n    top: 0 !important;\n    right: 4px !important;\n    height: 36px;\n    min-height: 0;\n    padding: 4px;\n  }\n}\n");
   function findStatisticsPage(root = document) {
     for (const version2 of ["modern", "legacy"]) {
       const page = root.querySelector(version2 === "modern" ? ".StatisticV2" : ".Statistic");

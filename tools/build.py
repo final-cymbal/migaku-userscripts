@@ -49,7 +49,7 @@ def replace_icon(js):
 stats=txt('stats.js')
 head,body=stats.split('// ==/UserScript==',1)
 header=replace_icon(re.sub(r'^// @(require|grant|connect)\s+.*\n','',head,flags=re.M))+'// @grant        none\n// ==/UserScript==\n'
-header = re.sub(r'(?m)^// @version +.*$', '// @version      0.3.2', header)
+header = re.sub(r'(?m)^// @version +.*$', '// @version      0.4.0', header)
 # Include the results of only the three level queries, in the same order used
 # by the original script. No meanings, stories or study data are embedded.
 db=sqlite3.connect('file:'+str(cache/'kanji.db')+'?mode=ro',uri=True)
@@ -107,6 +107,41 @@ assert 'STATS_ROUTE: "/statistic"' in body and body.count('objectStore.getAll()'
 body=body.replace('objectStore.getAll()', 'objectStore.getAll(undefined, 1)')
 body=body.replace('function scheduleReconcile() {\n    if (queued) return;',
     'function scheduleReconcile() {\n    if (queued || (!mounted && !onStatsRoute())) return;')
+# Preserve the pinned chart's scheduled bars, cumulative line and deck picker.
+# Scope all chart changes to Cards Due so upstream changes fail the build.
+start = body.index('  async function fetchDueStats(')
+chart = body.index('  const _sfc_main$a =', start)
+end = body.index('  const CardsDue = ', chart)
+due = body[chart:end]
+before = body[:chart]
+original = 'return { labels, counts, knownCounts, learningCounts };'
+assert before.count(original)==1
+before = before.replace(original, '''const forecast = readForecast(db, language, deckId, currentDate, currentDayNumber);
+      return { labels, counts, knownCounts, learningCounts, forecast };''')
+# Keep enough days to draw the whole estimate even if the last currently
+# scheduled card falls in the next few days.
+before = before.replace('const extraDays = 5;', 'const extraDays = Math.max(5, forecastDaysAhead - lastNonZeroIndex);')
+before = before.replace('endDayNumber = typeof maxDue === "number" ? maxDue : currentDayNumber + forecastDays - 1;',
+                        'endDayNumber = Math.max(maxDue || 0, currentDayNumber + forecastDaysAhead);')
+for target, edit in [
+ ('const cardsDueContainer = vue.ref(null);', 'const outlook = useDueForecast(dueStats);\n      const compactDue = vue.ref(false);\n      const cardsDueContainer = vue.ref(null);'),
+ ('let hideDates = false;', 'compactDue.value = cardsDueContainer.value.clientWidth < 480;\n        let hideDates = false;'),
+ ('const chartOptions = vue.computed(() => {\n        return {', 'const chartOptions = vue.computed(() => {\n        return outlook.options({'),
+ ('        };\n      });\n      return (_ctx, _cache)', '        }, compactDue.value);\n      });\n      return (_ctx, _cache)'),
+ ('return { labels, datasets };', '''if (outlook.estimate.value) datasets.push(outlook.line(themeColors.value.accent1));
+        return { labels, datasets };'''),
+ ('const value = context.parsed.y;', '''const value = context.parsed.y;
+                  if (context.dataset.stack === "forecast") return `Forecast: ~${value} cards`;'''),
+ ('vue.createElementVNode("div", _hoisted_1$9, [', '''vue.createVNode(outlook.summary),
+          vue.createElementVNode("div", _hoisted_1$9, [''')
+]:
+    assert due.count(target)==1, target
+    due = due.replace(target, edit)
+i = due.index('footer: function(context) {')
+j = due.index('\n              },', i)
+due = due[:i] + 'footer: outlook.footer' + due[j:]
+helpers = ''.join(textwrap.indent((root/'src'/name).read_text(encoding='utf-8'), '  ') for name in ('forecast.js','due-chart.js'))
+body = before[:start] + helpers + before[start:] + due + body[end:]
 # Use local CommonJS exports to prevent conflicts with the site's globals.
 def modulewrap(var, source):
  return '''\nconst '''+var+''' = (() => {
@@ -131,7 +166,7 @@ src=header+'''
 // Original Migaku Custom Stats 0.3.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Original script: https://greasyfork.org/scripts/532595
 // Upstream source: https://github.com/SebastianGuadalupe/MigakuStats
-// Modified by final-cymbal on 2026-12-23 for offline dependencies, shared updates and a compact mobile layout.
+// Modified by final-cymbal on 2026-12-23 for offline dependencies, shared updates, compact mobile layout and review forecasts.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
 // Source and build instructions: https://github.com/final-cymbal/migaku-userscripts

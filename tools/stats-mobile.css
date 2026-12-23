@@ -67,7 +67,8 @@
     color: inherit;
     background: transparent;
   }
-  #migaku-custom-stats-vue-container [data-card-id]:is([data-card-id="CardsDue"],[data-card-id="ReviewHistory"],[data-card-id="ReviewIntervals"],[data-card-id="TimeChart"],[data-card-id="KnownWordHistory"]) .MCS__card-content:not(.-no-events) .Statistic__title + div {
+  #migaku-custom-stats-vue-container [data-card-id="CardsDue"] .MCS__card-content:not(.-no-events) .Statistic__card > div:last-child,
+  #migaku-custom-stats-vue-container [data-card-id]:is([data-card-id="ReviewHistory"],[data-card-id="ReviewIntervals"],[data-card-id="TimeChart"],[data-card-id="KnownWordHistory"]) .MCS__card-content:not(.-no-events) .Statistic__title + div {
     height: 198px !important;
     min-width: 0 !important;
   }
@@ -119,5 +120,60 @@
   #migaku-custom-stats-vue-container .NativeStatsCard .StatisticV2__activityCard {
     padding: 12px;
     min-height: auto;
+  }
+}
+
+
+/* Allow room for the forecast without changing saved widget dimensions. */
+#migaku-custom-stats-vue-container [data-card-id="CardsDue"] .Statistic__card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+#migaku-custom-stats-vue-container [data-card-id="CardsDue"] .Statistic__card > div:last-child {
+  min-height: 0;
+  flex: 1 1 auto;
+}
+#migaku-custom-stats-vue-container [data-card-id="CardsDue"] .Statistic__title {
+  margin-bottom: 4px;
+}
+.MCS__forecast, .MCS__outlook, .MCS__pace {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1px 8px;
+}
+.MCS__forecast {
+  justify-content: space-between;
+  flex: none;
+  font: 500 13px/1.5 system-ui, sans-serif;
+  margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.MCS__forecast span { opacity: .8 }
+.MCS__outlook strong { font-size: 15px }
+.MCS__pace select {
+  -webkit-appearance: none;
+  appearance: none;
+  font: inherit;
+  color: inherit;
+  background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 12px center / 5px 5px no-repeat,
+              linear-gradient(135deg, currentColor 50%, transparent 50%) right 7px center / 5px 5px no-repeat,
+              #8882cf22;
+  border: 1px solid #8882cf66;
+  border-radius: 9px;
+  min-height: 32px;
+  padding: 2px 24px 2px 8px;
+  cursor: pointer;
+}
+.MCS__pace option { background: Canvas; color: CanvasText }
+
+@media (min-width: 681px) {
+  #migaku-custom-stats-vue-container [data-card-id="CardsDue"] .MCS__floating-button {
+    top: 0 !important;
+    right: 4px !important;
+    height: 36px;
+    min-height: 0;
+    padding: 4px;
   }
 }
