@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.7.3
+// @version      0.7.4
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.meta.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
@@ -1930,7 +1930,7 @@
       body.replaceChildren(); choices.replaceChildren(); status.textContent='';
       sentence.hidden=true; sentence.textContent='';
     });
-    function showTracking(options,valid,save,onCount=()=>{}) {
+    function showTracking(options,valid,save,onCount=()=>{},manual=false) {
       const update=()=>onCount(options.filter(w=>w.tracked).length);
       update();
       if (!options.length) {
@@ -1983,9 +1983,9 @@
         });
         confirm.id='confirm';
       }
-      // Suggest only an unambiguous target. Selection never writes to Migaku.
-      const targets=options.filter(w=>w.target && !w.individual);
-      const suggested=targets.length===1 && !targets[0].tracked ? targets[0] : null;
+      // A missed sentence says nothing about which word was difficult.
+      const words=options.filter(w=>!w.individual);
+      const suggested=!manual && words.length===1 && words[0].target ? words[0] : null;
       let section;
       for (const word of options) {
         const group=word.individual ? 'Individual kanji' : word.target ? 'Target' : 'On this card';

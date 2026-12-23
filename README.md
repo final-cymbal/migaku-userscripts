@@ -57,7 +57,7 @@ Open **漢 Kanji** and select a word for a separate breakdown of every distinct 
 
 **Kanji** and **Track** reuse the words parsed for the current side of the card. **Track** checks Migaku's word list each time you open it. Green checkmarks show which words and readings are already tracked. **Individual kanji** lists characters Migaku also recognizes on their own. Tracking a compound leaves the individual kanji alone.
 
-If Migaku shows a single recognizable target in the word field and you haven’t tracked it yet, the picker selects it for you. You can still choose any other word or kanji. Check the reading and press **Track** with its name to save. **Done** just closes the picker. The script asks Migaku to sync and reads the tracking flag back before adding a checkmark. If sync is pending, the checkmark confirms the local save only. Reopen **Track** after syncing to recheck the list. Tracking leaves grades, known status and the card itself unchanged.
+The picker can highlight a single untracked target when it is the only word. With several words, you choose which one gave you trouble. You can still choose any other word or kanji. Check the reading and press **Track** with its name to save. **Done** just closes the picker. The script asks Migaku to sync and reads the tracking flag back before adding a checkmark. If sync is pending, the checkmark confirms the local save only. Reopen **Track** after syncing to recheck the list. Tracking leaves grades, known status and the card itself unchanged.
 
 ### Chrome local player
 
@@ -88,19 +88,35 @@ Open [Collection](https://study.migaku.com/collection/) or an individual deck, t
 - **Leeches** starts at eight lifetime failures. Edit **Min fails** to change the threshold. This filter is local to the panel and never tags or suspends cards.
 - **[Recovered](screenshots/Recovered-Phone.png)** uses the same lifetime failure threshold as Leeches. A card qualifies after at least nine passes in its last ten graded attempts, including the last three. A green check in either view shows the recent score beside the lifetime stats.
 
+**Exclude decks** under **All decks → Choose decks…**. Leave the decks you want checked, untick Kanji Academy and press **Apply**. New decks are included automatically. You can also pick one deck directly or return to **All decks**. This changes the card list only. The Tracked view checks every Japanese deck so hidden examples still count.
+
+**Tracking** filters Japanese cards by Migaku’s saved word links. A green check shows matching words and the number beside **Track** counts unique word and reading pairs. Open **Track** to check the live list, including individual kanji the card may not link separately.
+
+| Filter | What it shows |
+| --- | --- |
+| To track | Active cards below 70% over their last 5–10 attempts with word links and no tracked match. A single linked target gets a suggestion. For sentences, choose the word yourself. |
+| Tracked | At least one linked word is tracked. |
+| Target ✓ / Sentence | A tracked target or a tracked non-target word, respectively. A card can match both through different words. |
+| No match | The card has word links and none match a tracked word and reading. |
+| No links | The snapshot can’t establish tracking for this card. Open **Track** to check it. |
+
 **Track a word from a difficult card** by selecting **Track** beside a Japanese custom or unlocked course card. This opens the same picker as in Study and works even without PopupExtended installed.
 
 On smaller screens, tap **Filters** for the failure threshold, minimum reviews, maximum pass rate, suspended cards and **Reset**. The search keyboard stays closed until you tap the field.
 
-Card stats remembers the view, deck, thresholds, sort order and tracked group in this browser for each language. Opening a deck directly takes precedence over the saved Collection filter. **Reset** restores the defaults for the current page. Saved preferences exclude searches, card text and review history.
+Card stats remembers the view, deck exclusions, tracking filter, thresholds, sort order and tracked group in this browser for each language. Opening a deck directly takes precedence over the saved Collection filter. **Reset** restores the defaults for the current page. Saved preferences exclude searches, card text and review history.
 
 For custom cards, Track checks the card ID and deck directly even when Collection search misses a word or sentence. For Academy decks, Card Stats reads titles from Migaku’s course summaries. If a row still shows a card ID, tap **Track** to check the card directly. Locked cards stay unavailable. A kanji needs a recognized dictionary entry to be tracked.
 
-The picker preselects a single identified target if it is untracked. Keep that selection or choose another word or individual kanji, check the reading and press **Track** with its name to confirm. Green checkmarks show existing tracking. **Done** returns you to the same results and scroll position. Opening the picker leaves tracking unchanged.
+A failed sentence gives no evidence about which word you missed. Choose the word or kanji, check the reading and press **Track** with its name to confirm. Green checkmarks show existing tracking. **Done** returns you to the same results and scroll position. Opening the picker leaves tracking unchanged.
 
 The panel normally shows the selected language and hides suspended cards. **Last 10** shows passes out of the available recent attempts. The other rates and counts cover all saved graded attempts, including retries. A daily first-try statistic can differ.
 
 Select a custom or unlocked course card title to open Migaku’s own viewer in the existing tab. If the search results lack lesson information, the script checks the exact course item and can open the course list in the same tab. Use the card’s Back control to return to the same search, filters, sort order, page and scroll position. The search text, page and scroll position last while the page is running. To delete a card, use Migaku’s own delete control and confirmation in the viewer. No failure threshold changes a word or deletes a card. After a confirmed deletion Migaku may show a neighbouring card before you press Back. If Migaku's search module is unavailable, the panel uses local words or card IDs. Use **Refresh** after syncing.
+
+| [Tracked words on cards](screenshots/Card-Tracking.png) | [Choosing decks](screenshots/Choose-Decks.png) | [Untrack suggestions](screenshots/Untrack.png) |
+| --- | --- | --- |
+| ![Tracked target and sentence matches](screenshots/Card-Tracking.png) | ![Only two decks checked](screenshots/Choose-Decks.png) | ![Recent passes on a suggested word](screenshots/Untrack.png) |
 
 ### Tracked words
 
@@ -115,6 +131,8 @@ Select Japanese and open [Collection](https://study.migaku.com/collection/) → 
 | Stable | At least one active target, all active targets green and no red sentence. Lowest priority. |
 
 **To mine** shows missing cards first, followed by hard targets and then hard sentences. Within each group, recent misses on the hardest relevant card raise priority, while existing examples lower it. The ranking divides misses by the square root of the number of active cards, counting targets and sentence appearances once per card. No card count removes a word from the list. Each word and reading appears once.
+
+**Untrack?** filters the list to suggestions. Every active target must have at least nine passes in its last ten attempts, including the latest three. A hard sentence or recent reinforcement keeps the word off this list. Expand a word to check the evidence. If it feels easy in context too, you can stop tracking it in Migaku. The filter never changes tracking.
 
 **✓ Reinforced** shows words that gained an extra custom target card in the last 14 days, newest first. The word must already have appeared on an older active card as a target or in a sentence. Both cards need creation dates. A new sentence mention alone doesn’t count. The word stays in its group but leaves **To mine** for 14 days unless the new target itself turns red.
 

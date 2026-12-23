@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
 const source = readFileSync(new URL('../src/mining.js', import.meta.url), 'utf8');
-const { indexWords, wordKey, recovered } = runInNewContext(source + '\n({indexWords,wordKey,recovered})', { performance, setTimeout });
+const { indexWords, wordKey, recovered, matchesTracking, recordTracking } = runInNewContext(source + '\n({indexWords,wordKey,recovered,matchesTracking,recordTracking})', { performance, setTimeout });
 const tracked = new Map();
 function track(form, reading, hasCard = 0) {
   tracked.set(wordKey(form,reading),[form,reading,hasCard]);
@@ -26,7 +26,7 @@ const session = {tracked, items:[
   card('hard',[paused(1),green()],true)
 ],fresh:[card(null,[fresh(1)])]};
 const {result,totals} = await indexWords(session,()=>true);
-assert.deepEqual({...totals},{all:8,mine:3,missing:1,target:1,context:1,watch:4,stable:1,reinforced:0});
+assert.deepEqual({...totals},{all:8,mine:3,missing:1,target:1,context:1,watch:4,stable:1,reinforced:0,untrack:0});
 assert.equal(result[0].reading,other()[1]);
 const [ ,target,sentence ]=result;
 assert.deepEqual([target.targets,target.links.length,target.red,target.contextRed],[1,2,1,1]);
@@ -85,4 +85,39 @@ for (const [recent,expected] of [['1222222222',true],['2222222222',true],['22222
     ['222222222',false],['1122222222',false]]) {
   assert.equal(recovered({recent,rate:recent.split('2').length-1}),expected);
 }
-console.log('Tracked word counts, reinforcement, recovery and mining priority checks passed.');
+// Form + reading, not substring, part of speech or number of repetitions.
+const checked=new Map([[wordKey('雨','あめ'),['雨','あめ']]]);
+const linked=card('hard',[term(),term(1),term(),['雨','さめ','noun',1]]);
+const match=(c,filter)=>matchesTracking(c,checked,filter);
+assert.ok(match(linked,'target') && match(linked,'any') && !match(linked,'sentence'));
+assert.equal(linked.words.hits.size,1);
+assert.ok(!match(linked,'suggest'));
+const otherReading=card('hard',[['雨','さめ','noun',1]]);
+const phrase=card('hard',[fast(1),late()]);
+assert.ok(match(otherReading,'none') && match(otherReading,'suggest'));
+assert.ok(match(phrase,'suggest') && !phrase.words.single);
+assert.ok(!match(card('hard',[]),'none') && match(card('hard',[]),'unknown'));
+assert.ok(!match(card('easy',[fast(1)]),'suggest'));
+assert.ok(!match(card('hard',[fast(1)],true),'suggest'));
+const locked=card('hard',[fast(1)]);
+locked.meta.available=false;
+assert.ok(!match(locked,'suggest'));
+const single=card('hard',[late(1)]);
+assert.ok(match(single,'suggest') && single.words.single==='遅い');
+const pending={tracked:checked,items:[phrase,single],fresh:[]};
+recordTracking(pending,{dictForm:'遅い',secondary:'おそい'});
+assert.ok(!match(phrase,'suggest') && match(phrase,'sentence') && match(single,'target'));
+assert.equal((await indexWords(pending,()=>true)).totals.target,1);
+
+const mastered=card('easy',[term(1)]);
+mastered.meta.created=now-60*day;
+mastered.info={level:'easy',rate:9,recent:'2122222222'};
+assert.ok((await rain([mastered])).untrack);
+assert.ok(!(await rain([mastered,card('hard',[term()])])).untrack);
+assert.ok(!(await rain([mastered,card('easy',[term(1)])])).untrack);
+assert.ok(!(await rain([mastered],[newCard(1)])).untrack);
+assert.ok(!(await rain([card('easy',[term()])])).untrack);
+const justAdded=newCard(3);
+justAdded.info=mastered.info;
+assert.ok(!(await rain([mastered,justAdded])).untrack);
+console.log('Mining, recovery, tracking filters and suggestions passed.');

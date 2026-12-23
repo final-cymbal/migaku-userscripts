@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Card Badge
 // @namespace    local.migaku.card-badge
-// @version      1.7.1
+// @version      1.8.0
 // @description  See review history, find leeches and prioritize tracked words for mining in Collection.
 // @icon         https://study.migaku.com/favicon.ico
 // @license      GPL-3.0
@@ -676,6 +676,17 @@
       #close{font-size:22px;line-height:1;height:38px;width:38px;padding:0}
       .filters{padding:4px 22px 12px;display:grid;gap:11px}
       #search{flex:2;min-width:170px} #deck{flex:1;min-width:126px;max-width:100%}
+      #word-filter{max-width:185px}
+      #word-filter.active,#deck.active{color:#a6f5e1;background:#1b444a;border-color:#469f91}
+      #deck-sheet{height:fit-content;min-height:0;max-height:85dvh;width:min(440px,94vw);padding:14px;gap:12px}
+      #deck-sheet header{padding:0}
+      #deck-list{overflow:auto;overscroll-behavior:contain}
+      #deck-list .row{flex-wrap:nowrap;border-bottom:1px solid #34365b;padding:3px 0}
+      #deck-list label{flex:1;min-height:44px;font-size:15px;overflow-wrap:anywhere;cursor:pointer}
+      #deck-list input{width:18px;height:18px;flex:none}
+      #deck-list button{font-size:13px;border:none;background:none;color:#b8bcf7}
+      #apply-decks{margin-left:auto;color:#a6f5e1;background:#1b444a}
+      .tracking-tag{font-weight:600}
       label{font-size:13px;font-weight:500;display:flex;align-items:center;gap:6px;color:#d0d2f2}
       input[type=number]{width:72px;padding:6px 7px} input[type=checkbox]{accent-color:#ada4ff}
       p,small,#count{color:#b4b8dd;font-size:13px;margin:0}
@@ -713,9 +724,12 @@
       .recovered{font-weight:650;color:#60e1c0}
       button[data-mode=recovered][aria-pressed=true],#reinforced[aria-pressed=true]{background:#194248;color:#acffe9;border-color:#469f91}
       .mining-info{position:relative;margin-top:3px;grid-column:1/-1}
-      #reinforced{position:absolute;right:0;top:0;padding:2px 9px;min-height:32px;font-size:13px;
+      .word-actions{position:absolute;right:0;top:0;display:flex;gap:5px}
+      .word-actions button{padding:2px 9px;min-height:32px;font-size:13px;
         border:1px solid #469f9166;color:#90ebd5;background:#1a303f}
-      #reinforced b{margin-left:3px}
+      .word-actions b{margin-left:3px}
+      #untrack{color:#d5d3ff;border-color:#595783;background:#28294f}
+      #untrack[aria-pressed=true]{background:#494679;border-color:#aca7f8}
       #rules summary{display:flex;align-items:center;min-height:32px}
       #rules>div{max-height:21dvh;overflow:auto;overscroll-behavior:contain}
       #rules[open] summary{color:#eeedff}
@@ -753,6 +767,7 @@
       .metric{font-size:16px}
       .chevron{color:#c2b9ff;font-size:21px}
       [aria-expanded=true]>.chevron{transform:rotate(90deg)}
+      .untrack-tip{padding:9px 5px;color:#99ebd9}
       .links{background:#12132e;padding:0 22px}
       .evidence{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;font-size:14px;
         border:none;border-bottom:1px solid #303152;border-radius:0;color:#d0ccff;background:none;padding:7px;text-align:left}
@@ -823,15 +838,18 @@
         header{padding-bottom:0}h2{font-size:17px}
         #launch{bottom:calc(120px + env(safe-area-inset-bottom,0px));right:12px}
         button,select,input{padding:5px 8px;min-height:36px}
-        #search,#deck{width:0;min-width:0;font-size:16px}
-        #search{flex:1.55}#deck{flex:1}
-        #reinforced{font-size:12px;padding:2px 7px}
+        #search,#deck,#word-filter{width:0;min-width:0;font-size:16px}
+        #deck,#word-filter{font-size:clamp(12px,3.55vw,14px);padding-inline:4px;flex:1.04}
+        #search{padding-inline:6px;flex:1.1}
+        .word-actions button{font-size:12px;padding:2px 6px}
+        #rules summary span{display:none}
+        #rules summary::after{content:"Help"}
         .mining-info{margin-top:2px}
         #modes>button{white-space:nowrap;font-size:clamp(11px,3.35vw,13px)}
         input[type=number]{font-size:16px;width:58px}
         input[type=checkbox]{min-height:0}
         .row{gap:5px}
-        .card-actions .track-word{padding:5px 8px;min-height:38px}
+        .card-actions .track-word{font-size:12px;padding:5px 6px;min-height:38px}
         td,th{padding:3px 6px}
         td:first-child,th:first-child{padding-left:10px}
         td:first-child{min-width:150px;max-width:clamp(150px,45vw,220px)}
@@ -851,7 +869,13 @@
       <div class="filters">
         <div class="row">
           <input type="search" id="search" placeholder="Search cards" aria-label="Search reviewed cards">
-          <select id="deck" aria-label="Deck"><option value="">All decks</option></select>
+          <select id="deck" aria-label="Deck" disabled><option value="">All decks</option></select>
+          <select id="word-filter" title="Filter by tracked word links" aria-label="Filter by word tracking" hidden>
+            <option value="">Tracking</option><option value="suggest">To track</option>
+            <option value="any">Tracked</option><option value="target">Target ✓</option>
+            <option value="sentence">Sentence</option><option value="none">No match</option>
+            <option value="unknown">No links</option>
+          </select>
         </div>
         <div class="row" id="modes">
           <button data-mode="all" aria-pressed="true" aria-label="All reviewed">All<span> reviewed</span></button>
@@ -873,7 +897,7 @@
         <div class="word-bar">
           <button data-group="mine">To mine <b>–</b></button>
           <button data-group="all">All <b>–</b></button>
-          <input type="search" id="word-search" placeholder="Find word" aria-label="Search this group by word or reading">
+          <input type="search" id="word-search" placeholder="Find" aria-label="Search this group by word or reading">
           <button id="copy-words" title="Copy every word and reading in these results" aria-label="Copy filtered words and readings" disabled>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16H3V5a2 2 0 0 1 2-2h11v1"/></svg><span>Copy list</span>
           </button>
@@ -886,8 +910,10 @@
           <button data-group="stable"><b class="stable">–</b>Stable</button>
         </div>
         <div class="mining-info">
-          <button id="reinforced" data-group="reinforced" title="Additional custom targets in the past 14 days">✓ Reinforced <b>–</b></button>
-          <details id="rules"><summary>How it works</summary><div>
+          <div class="word-actions"><button id="untrack" data-group="untrack" title="Review suggestions only. No words are untracked.">Untrack? <b>–</b></button>
+            <button id="reinforced" data-group="reinforced" title="Additional custom targets in the past 14 days">✓ Reinforced <b>–</b></button></div>
+          <details id="rules"><summary><span>How it works</span></summary><div>
+          <p>Untrack? suggests words for you to review. Every active target passed at least 9 of its last 10 attempts including the latest 3. No hard sentences or recent reinforcement. Only you can change tracking.</p>
           <p>To mine starts with missing cards, then hard targets, then hard sentences. Recent misses raise priority within a group. More active examples lower it. Check the sentence before adding a card, especially if the targets are green.</p>
           <p>Reinforced means you added a custom target in the last 14 days for a word already linked to another active card. It stays out of To mine for 14 days unless the new card turns red. The five group counts still include it.</p>
           <p>Hard means below 70% over the latest 5–10 grades. A hard sentence takes priority over green targets.</p>
@@ -991,6 +1017,7 @@
     const controller=new AbortController();
     const valid=()=>tracking===picker && session===active && dialog.open && picker.dialog.open &&
       location.pathname===session.path && selectedLanguage()==='ja' && item.meta.available!==false;
+    let changed=false;
     tracking=picker;
     picker.dialog.dataset.track='true';
     picker.title.textContent='Track a word';
@@ -999,6 +1026,7 @@
       controller.abort();
       container.remove();
       if (tracking===picker) tracking=null;
+      if (changed && session===active) renderResults();
     },{once:true});
     picker.dialog.showModal();
     const data={id:Number(item.id),deck:Number(item.meta.deck),path:session.path,course:item.meta.course,relations:item.meta.relations};
@@ -1010,13 +1038,12 @@
       picker.sentence.hidden=false;
       picker.showTracking(result.words,valid,async word=>{
         const answer=await request({word,stamp:result.stamp});
-        const key=wordKey(word.dictForm,word.secondary);
-        if (answer.ok && session.tracked && !session.tracked.has(key)) {
-          session.tracked.set(key,[word.dictForm,word.secondary]);
-          session.mining=session.indexing=null;
+        if (answer.ok && session===active) {
+          recordTracking(session,word);
+          changed=true;
         }
         return answer;
-      });
+      },undefined,!!result.sentence);
     });
   }
 
@@ -1037,6 +1064,8 @@
   function showLinks(container,word,session) {
     const links = word.links.slice().sort((a,b)=>(b===word.reinforced)-(a===word.reinforced) || b.hard-a.hard || b.target-a.target ||
       (a.item.ratio ?? 2)-(b.item.ratio ?? 2));
+    if (word.untrack) container.append(wordElement('p','untrack-tip',
+      '9/10 or better on every active target, last 3 passed. No hard sentences. Still easy in context? Consider untracking.'));
     let n=0;
     const more=wordElement('button','more','Show more cards');
     const append=()=>{
@@ -1066,7 +1095,7 @@
     const toggle=wordElement(w.links.length?'button':'div','word-grid','');
     const text=wordElement('span','term',w.form);
     if (w.reading && w.form!==w.reading) text.append(wordElement('span','reading',w.reading));
-    const reason=wordElement('small',buckets[w.priority],w.reason);
+    const reason=wordElement('small',buckets[w.priority],w.untrack?'Stable · Untrack?':w.reason);
     if (w.reinforced) reason.prepend(wordElement('span','easy','✓ '+addedAgo(w)+' · '));
     else if (w.misses) reason.append(' · '+w.misses+' missed');
     text.append(reason);
@@ -1109,7 +1138,7 @@
     }
     const query=normalize(find('#word-search').value.trim());
     const matches=result.filter(w=>(group==='all' || (group==='mine' ? w.mine :
-      group==='reinforced' ? w.reinforced : group===buckets[w.priority])) && (!query || w.search.includes(query)));
+      group==='reinforced' ? w.reinforced : group==='untrack' ? w.untrack : group===buckets[w.priority])) && (!query || w.search.includes(query)));
     if (group==='reinforced') matches.sort((a,b)=>b.added-a.added);
     wordOffset=Math.min(wordOffset,Math.max(0,Math.ceil(matches.length/pageSize)-1)*pageSize);
     const rows=matches.slice(wordOffset,wordOffset+pageSize).map(w=>wordRow(w,session));
@@ -1117,6 +1146,7 @@
     if (!matches.length) wordList.append(wordElement('p','word-empty',!result.length ?
       'No tracked Japanese words in this snapshot. Track a word on a card or refresh after syncing.' :
       query ? 'No matching words in this group.' : group==='reinforced' ? 'No additional custom targets in the last 14 days.' :
+      group==='untrack' ? 'No words ready to review for untracking.' :
       group==='mine' ? 'Nothing urgent to mine. Check Watch for words with less history.' : 'No words in this group.'));
     find('#count').textContent = matches.length ? (wordOffset+1)+'–'+(wordOffset+rows.length)+' of '+matches.length.toLocaleString()+' words' : '0 words';
     find('#prev').disabled = wordOffset===0;
@@ -1194,6 +1224,86 @@
     const field = find(id);
     return Number.isFinite(field.valueAsNumber) ? Math.min(+field.max || Infinity, Math.max(+field.min,field.valueAsNumber)) : fallback;
   }
+  // The multi-deck option stores exclusions, so newly added decks stay visible.
+  // Choosing one deck temporarily takes precedence over that selection.
+  const deckBox=find('#deck'), wordFilter=find('#word-filter');
+  const deckSheet=document.createElement('dialog');
+  deckSheet.id='deck-sheet';
+  deckSheet.setAttribute('aria-labelledby','deck-heading');
+  deckSheet.innerHTML=`<header><h2 id="deck-heading">Include decks</h2><button id="all-decks">Select all</button></header>
+    <div id="deck-list"></div><div class="row"><button id="cancel-decks">Cancel</button>
+    <button id="apply-decks">Apply</button></div>`;
+  const deckList=deckSheet.querySelector('#deck-list');
+  let excluded=new Set();
+  function setDeckOptions(session,wanted) {
+    const decks=session.decks;
+    deckBox.replaceChildren(new Option('All decks',''));
+    if (decks.size>1 || excluded.size) deckBox.add(new Option('Choose decks…','pick'));
+    let shown=0;
+    for (const id of decks.keys()) if (!excluded.has(id)) shown++;
+    if (excluded.size) deckBox.add(new Option(shown+'/'+decks.size+' decks','some'));
+    for (const [id,name] of decks) deckBox.add(new Option(name,id));
+    if (decks.has(wanted) || (wanted==='some' && excluded.size)) deckBox.value=wanted;
+    session.wanted=deckBox.value;
+    deckBox.disabled=false;
+  }
+  function chooseDecks() {
+    const session=active;
+    deckBox.value=session.wanted;
+    const checks=[];
+    const update=()=>{deckSheet.querySelector('#apply-decks').disabled=!checks.some(box=>box.checked);};
+    for (const [id,name] of session.decks) {
+      const row=wordElement('div','row',''), label=wordElement('label','',name);
+      const box=document.createElement('input');
+      box.type='checkbox';
+      box.value=id;
+      box.checked=session.decks.has(session.wanted) ? id===session.wanted :
+        session.wanted!=='some' || !excluded.has(id);
+      box.onchange=update;
+      label.prepend(box);
+      const only=wordElement('button','','Only');
+      only.setAttribute('aria-label','Only '+name);
+      only.onclick=()=>{
+        for (const check of checks) check.checked=check===box;
+        update();
+      };
+      checks.push(box);
+      row.append(label,only);
+      deckList.append(row);
+    }
+    deckSheet.querySelector('#all-decks').onclick=()=>{
+      for (const check of checks) check.checked=true;
+      update();
+    };
+    deckSheet.querySelector('#apply-decks').onclick=()=>{
+      if (active!==session) return;
+      excluded=new Set(checks.filter(box=>!box.checked).map(box=>box.value));
+      setDeckOptions(session,excluded.size?'some':'');
+      deckSheet.close();
+      saveFilters();
+      changePage(0);
+    };
+    update();
+    panel.append(deckSheet);
+    deckSheet.showModal();
+    deckList.scrollTop=0;
+  }
+  deckSheet.onclose=()=>{
+    deckSheet.remove();
+    deckList.replaceChildren();
+    deckSheet.querySelector('#apply-decks').onclick=deckSheet.querySelector('#all-decks').onclick=null;
+  };
+  deckSheet.querySelector('#cancel-decks').onclick=()=>deckSheet.close();
+  deckSheet.onkeydown=e=>e.stopPropagation();
+  deckBox.oninput=e=>{
+    if (deckBox.value==='pick') e.stopPropagation();
+    else active.wanted=deckBox.value;
+  };
+  deckBox.onchange=()=>{
+    if (deckBox.value==='pick' && active?.decks) chooseDecks();
+  };
+
+
   // Remember controls per language in this browser. Never persist search text,
   // card contents, grades or a copy of the word index.
   const prefsKey=lang=>'mgk-card-filters:v1:'+lang;
@@ -1208,8 +1318,10 @@
       fails:numberInput('#fails',isLeechMode()?leechLimit:0), reviews:numberInput('#reviews',1),
       max:numberInput('#max',100), suspended:find('#suspended').checked};
     // An explicit deck route must not replace the filter for the whole Collection.
-    state.deck=active.path.split('/')[3] ? savedFilters(active.lang).deck :
-      active.loading ? active.wanted : find('#deck').value;
+    const saved=active.path.split('/')[3] ? savedFilters(active.lang) : null;
+    state.deck=saved ? saved.deck : active.wanted;
+    state.excluded=saved ? saved.excluded : [...excluded];
+    state.wordFilter=wordFilter.value;
     try { localStorage.setItem(prefsKey(active.lang),JSON.stringify(state)); }
     catch { /* Filters still work with browser storage disabled. */ }
   }
@@ -1221,6 +1333,9 @@
   function restoreFilters(state) {
     const valid=(key,value)=>Array.from(panel.querySelectorAll('[data-'+key+']')).some(el=>el.dataset[key]===value);
     const count=(n,min,fallback)=>Number.isSafeInteger(n) && n>=min ? n : fallback;
+    excluded=new Set(Array.isArray(state.excluded)?state.excluded.filter(x=>typeof x==='string'):[]);
+    wordFilter.value=state.wordFilter || '';
+    if (wordFilter.selectedIndex<0) wordFilter.value='';
     leechLimit=count(state.leechLimit,1,8);
     setMode(valid('mode',state.mode)?state.mode:'all');
     group=valid('group',state.group)?state.group:'mine';
@@ -1237,7 +1352,8 @@
     restoreFilters({});
     find('#search').value=find('#word-search').value='';
     const pathDeck=active.path.split('/')[3] || '';
-    find('#deck').value=active.wanted=pathDeck;
+    if (active.decks) setDeckOptions(active,pathDeck);
+    else active.wanted=pathDeck;
     saveFilters();
     changePage(0);
   };
@@ -1249,6 +1365,10 @@
     find('tbody').inert=false;
     const q = normalize(find('#search').value.trim());
     const deck = find('#deck').value, suspended = find('#suspended').checked;
+    const filter=session.tracked ? wordFilter.value : '';
+    wordFilter.hidden=!session.tracked;
+    wordFilter.classList.toggle('active',!!filter);
+    deckBox.classList.toggle('active',!!deck);
     const minFails = numberInput('#fails', isLeechMode() ? leechLimit : 0);
     const minReviews = numberInput('#reviews', 1), maxPct = numberInput('#max', 100);
     find('#more-filters').classList.toggle('active',minFails!==(isLeechMode()?8:0) ||
@@ -1256,7 +1376,10 @@
     find('#guide').textContent = (mode === 'hard' ? 'Under 70% on the last 10 attempts, with at least 5 attempts. ' :
       mode === 'recovered' ? 'At least '+minFails+' lifetime misses, 9 or 10 passes out of 10 and all last 3 passed. ' :
       mode === 'leech' ? 'Leeches have at least ' + minFails + ' lifetime failures. Change Min fails to adjust. ' : '') +
-      (session.lang==='ja' ? 'Select Track to choose a word, or the title to open the card.' :
+      (filter==='suggest' ? 'Hard cards with no tracked word links. Choose which word caused the miss.' :
+        filter==='unknown' ? 'No saved links. Open Track to check a card directly.' :
+        filter==='none' ? 'Cards with saved word links, none of them tracked.' :
+        session.lang==='ja' ? 'Select Track to choose a word, or the title to open the card.' :
         'Select a title to open the card. Use Back to return here.');
     for (const btn of panel.querySelectorAll('[data-sort]')) {
       const selected = btn.dataset.sort === sort;
@@ -1265,10 +1388,10 @@
       if (selected) btn.parentNode.setAttribute('aria-sort', direction === 1 ? 'ascending' : 'descending');
       else btn.parentNode.removeAttribute('aria-sort');
     }
-    const matches = (session.items || []).filter(r => (!deck || deck === r.meta.deck) &&
+    const matches = (session.items || []).filter(r => (deck==='some' ? !excluded.has(r.meta.deck) : !deck || deck===r.meta.deck) &&
       (suspended || !r.meta.suspended) && r.no >= minFails && r.total >= minReviews && r.pct <= maxPct &&
       (mode !== 'hard' || r.info.level === 'hard') && (mode !== 'recovered' || recovered(r.info)) &&
-      (!q || r.search.includes(q)));
+      (!q || r.search.includes(q)) && matchesTracking(r,session.tracked,filter));
     matches.sort((a,b) => direction * (a[sort] - b[sort]) || b.no - a.no || a.pct - b.pct || a.id.localeCompare(b.id));
     if (session.items && offset >= matches.length) offset = Math.max(0, Math.ceil(matches.length/pageSize)-1) * pageSize;
     const fragment = document.createDocumentFragment();
@@ -1297,6 +1420,23 @@
         mark.title='Recovered · last three passed';
         sub.prepend(mark);
       }
+      const words=cardWords(r,session.tracked);
+      if (r.meta.available!==false && words?.hits.size) {
+        const labels=[], names=[];
+        for (const [key,isTarget] of words.hits) {
+          const [term,reading]=session.tracked.get(key);
+          labels.push((isTarget?'Target · ':'Sentence · ')+term+(reading?' '+reading:''));
+          names.push(term);
+        }
+        const role=words.target && words.sentence ? '' : words.target ? 'Target' : 'Sentence';
+        const tag=wordElement('span','tracking-tag easy','✓ '+names.join('、')+' · '+(role?role+' · ':''));
+        sub.title=labels.join(' / ')+' · '+r.subtitle;
+        sub.prepend(tag);
+      } else if (suggestsTrack(r,words)) {
+        const tag=wordElement('span','tracking-tag medium',words.single?'Track '+words.single+'? · ':'Pick a word · ');
+        tag.title='Hard card with no tracked word links. Choose what caused the miss.';
+        sub.prepend(tag);
+      }
       const actions=document.createElement('div');
       actions.className='card-actions';
       actions.append(name);
@@ -1304,9 +1444,9 @@
         const track=document.createElement('button');
         track.type='button';
         track.className='track-word';
-        track.textContent='Track';
-        track.title='Choose a word or kanji from this card';
-        track.setAttribute('aria-label','Track a word from '+r.title);
+        track.textContent=words?.hits.size?'Track '+words.hits.size:'Track';
+        track.title=words?.hits.size ? sub.title : 'Choose a word or kanji from this card';
+        track.setAttribute('aria-label','Track a word from '+r.title+(words?.hits.size?' · '+words.hits.size+' tracked':''));
         track.addEventListener('click',e=>{ if (e.isTrusted) openTracking(session,r); });
         actions.append(track);
       }
@@ -1513,6 +1653,8 @@
   }
   function closeFinder() {
     tracking?.dialog.close();
+    if (deckSheet.open) deckSheet.close();
+    deckBox.disabled=true;
     endVisit();
     notice();
     clearTimeout(renderTimer);
@@ -1548,7 +1690,7 @@
       find('.list').scrollTop=0;
       const narrow=matchMedia('(max-width:680px),(max-height:500px)').matches;
       find('#search').autofocus=!narrow && !keepWords;
-      find('#search').placeholder=narrow?'Search cards':'Search words, readings or card ID';
+      find('#search').placeholder=narrow?'Search':'Search words, readings or card ID';
       dialog.showModal();
     }
     const session = active = {collection:true,loading:true,lang,path,wanted};
@@ -1559,12 +1701,10 @@
     session.loading=false;
     find('#refresh').disabled=false;
     if (session.items) {
-      const decks = new Map(session.items.map(r => [r.meta.deck,r.meta.name]));
-      const deck = find('#deck');
-      lastDeck = session.path;
-      deck.replaceChildren(new Option('All decks',''));
-      for (const [id,name] of [...decks].sort((a,b) => String(a[1]).localeCompare(String(b[1])))) deck.add(new Option(name,id));
-      if (decks.has(session.wanted)) deck.value = session.wanted;
+      const decks=new Map(session.items.map(r=>[r.meta.deck,r.meta.name]));
+      session.decks=new Map([...decks].sort((a,b)=>String(a[1]).localeCompare(String(b[1]))));
+      lastDeck=session.path;
+      setDeckOptions(session,session.wanted);
       enrichTitles(session);
     }
     if (checking) showWords(); else renderResults();
