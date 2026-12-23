@@ -48,6 +48,8 @@ If an early ZIP install has updates disabled or no update URL, use the ZIP above
 
 Update **MigakuPopupExtended** to 0.7.1 or later and reload Study. Both shortcuts work directly on review cards, including when the dictionary popup or the separate Mobile appearance script is off.
 
+From **MigakuPopupExtended 0.8.5**, the **Try Again** label stays hidden until you reveal the answer on custom and Academy review cards. **New** stays visible. Grading and scheduling are unchanged.
+
 The numbers follow the visible side of the card and refresh when you reveal the answer or move to the next card.
 
 - **漢 Kanji 4 (2)** means four distinct kanji, two of which appear in your local Kanji Academy index. Repeated characters count once.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.8.4
+// @version      0.8.5
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.meta.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
@@ -2215,8 +2215,48 @@
     } catch { reply({error:'Could not verify this card or its tracking. Refresh Card stats and try again.'}); }
   }
 
+  // Migaku uses accent 4 for Try Again and 5 for New, in every UI language.
+  // Custom cards replace the front fields. Academy reuses its fields on both sides.
+  function installAgainMarker() {
+    document.head.append(createElement('style','',`
+      #study-content:not(.--lesson) .StudyCard__status:has(+ .StudyCard__fields.--front) > .UiStatusLabel.-accent-4,
+      #study-content:not(.--lesson) .CourseStudyCard__status > .UiStatusLabel.-accent-4:not([data-mpkt-revealed]) {
+        visibility:hidden !important;
+      }
+    `));
+    // Read the same side as the review badge, synchronously before paint.
+    // Keep the bridge private to this script. No parser or database calls.
+    const bridge=createElement('script','',`
+      document.currentScript.addEventListener('mpkt-side',event=>{
+        const store=document.getElementById('app')?.__vue_app__?.config?.globalProperties?.$pinia?._s?.get('study');
+        if (/^(0|back)$/i.test(String(store?.cardSide))) event.preventDefault();
+      });
+    `);
+    document.head.append(bridge);
+    bridge.remove();
+    let marker;
+    function update() {
+      if (!marker?.isConnected) return;
+      const back=!bridge.dispatchEvent(new Event('mpkt-side',{cancelable:true}));
+      marker.toggleAttribute('data-mpkt-revealed',back);
+    }
+    // Some Academy cards only change the inline visibility of their fields on a flip.
+    const visibility=new MutationObserver(update);
+    return container=>{
+      const next=container?.querySelector('.CourseStudyCard__status > .UiStatusLabel.-accent-4');
+      if (marker!==next) {
+        visibility.disconnect();
+        marker=next;
+        const fields=marker?.parentElement.nextElementSibling;
+        if (fields) visibility.observe(fields,{subtree:true,attributes:true,attributeFilter:['style']});
+      }
+      if (marker) update();
+    };
+  }
+
   function installStudyTools() {
     if (!IS_STUDY || window.top !== window || document.getElementById('mpkt-study-tools')) return;
+    const syncAgainMarker=installAgainMarker();
     const host = createElement('div');
     host.id = 'mpkt-study-tools';
     const root = host.attachShadow({mode:'open'});
@@ -2380,6 +2420,7 @@
         dialog.close();
       }
       const container=detail ? null : document.getElementById('study-content');
+      syncAgainMarker(container);
       if (container!==observed) {
         cardObserver.disconnect();
         observed=container;
