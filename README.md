@@ -97,7 +97,7 @@ The dropdown beside the deck selector filters Japanese cards by word tracking. T
 | Filter | What it shows |
 | --- | --- |
 | All | Every card that matches your other filters, including cards without saved word links. |
-| To track | Hard cards plus up to 10 cards with exactly 7 passes in the last 10 attempts and at least 20 lifetime misses. Only active cards with recognized words and no tracked match qualify. |
+| To track | Hard cards plus up to 10 cards with exactly 7 passes in the last 10 attempts, at least 20 lifetime misses and a miss in the last 5 attempts. Only active cards with recognized words and no tracked match qualify. |
 | Tracked | Cards with at least one tracked target or sentence word. |
 
 Choose **All → To track** to see the extra **7/10** suggestions. The ten with the most lifetime misses qualify after your other filters apply. **Hard** still means below 70%. For a sentence, choose the word yourself.

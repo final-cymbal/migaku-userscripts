@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Card Badge
 // @namespace    local.migaku.card-badge
-// @version      1.9.0
+// @version      1.9.1
 // @description  See review history, find leeches and prioritize tracked words for mining in Collection.
 // @license      GPL-3.0
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts

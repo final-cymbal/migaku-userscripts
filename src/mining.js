@@ -80,7 +80,8 @@ function cardStatus(item,tracked) {
 }
 
 function borderline(item) {
-  return item.info.recent.length===10 && item.info.rate===7 && item.no>=20;
+  const {recent,rate}=item.info;
+  return recent.length===10 && rate===7 && item.no>=20 && recent.slice(-5).includes('1');
 }
 
 // Apply the small extra allowance after deck, search and review filters,

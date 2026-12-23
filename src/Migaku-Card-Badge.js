@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Card Badge
 // @namespace    local.migaku.card-badge
-// @version      1.9.0
+// @version      1.9.1
 // @description  See review history, find leeches and prioritize tracked words for mining in Collection.
 // @icon         https://study.migaku.com/favicon.ico
 // @license      GPL-3.0
@@ -1296,7 +1296,7 @@
       mode === 'recovered' ? 'At least '+minFails+' lifetime misses, 9 or 10 passes out of 10 and all last 3 passed. ' :
       mode === 'leech' ? 'Leeches have at least ' + minFails + ' lifetime failures. Change Min fails to adjust. ' : '') +
       (filter==='suggest' ? (mode==='hard' ? 'Hard cards without a tracked word.' :
-        'No tracked word. Includes up to 10 cards with 7/10 and 20+ lifetime misses.') :
+        'No tracked word. Up to 10 extra 7/10 cards with 20+ lifetime misses and a miss in the last 5.') :
         filter==='any' ? 'These cards have at least one tracked target or sentence word.' :
         session.lang==='ja' ? 'Select Track to choose a word, or the title to open the card.' :
         'Select a title to open the card. Use Back to return here.');

@@ -116,19 +116,26 @@ assert.equal((await indexWords(pending,()=>true)).totals.target,1);
 
 // A small allowance for 7/10 with a long failure history. No change to
 // the red threshold, suspended/locked exclusions or the Tracked view.
-function seven(no,rate=7) {
+function seven(no,recent='2212212221') {
   const item=card('medium',[fast(1)]);
   item.no=no;
-  item.info.rate=rate;
-  item.info.recent='1'.repeat(10-rate)+'2'.repeat(rate);
+  item.info.rate=recent.split('2').length-1;
+  item.info.recent=recent;
   return item;
 }
-assert.ok(!match(seven(19),'suggest'));
-assert.ok(match(seven(20),'suggest'));
-assert.ok(!match(seven(50,8),'suggest'));
-const short=seven(30);
-short.info.recent='12222222';
-assert.ok(!match(short,'suggest'));
+// Oldest first. A miss exactly five attempts ago qualifies, six does not.
+for (const course of [false,true]) {
+  for (const [no,recent,expected] of [
+    [19,'2212212221',false], [20,'2212212221',true],
+    [20,'1122212222',true], [20,'1122122222',false],
+    [50,'1112222222',false], [50,'1222222221',false],
+    [30,'22222221',false]
+  ]) {
+    const item=seven(no,recent);
+    item.meta.course=course;
+    assert.equal(match(item,'suggest'),expected,JSON.stringify({course,no,recent}));
+  }
+}
 const extra=Array.from({length:100},(_,i)=>seven(20+i));
 const pausedSeven=seven(40);
 pausedSeven.meta.suspended=true;
