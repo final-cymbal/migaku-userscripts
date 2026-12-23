@@ -57,7 +57,9 @@ Open **漢 Kanji** and select a word for a separate breakdown of every distinct 
 
 **Kanji** and **Track** reuse the words parsed for the current side of the card. **Track** checks Migaku's word list each time you open it. Green checkmarks show which words and readings are already tracked. **Individual kanji** lists characters Migaku also recognizes on their own. Tracking a compound leaves the individual kanji alone.
 
-The picker can highlight a single untracked target when it is the only word. With several words, you choose which one gave you trouble. You can still choose any other word or kanji. Check the reading and press **Track** with its name to save. **Done** just closes the picker. The script asks Migaku to sync and reads the tracking flag back before adding a checkmark. If sync is pending, the checkmark confirms the local save only. Reopen **Track** after syncing to recheck the list. Tracking leaves grades, known status and the card itself unchanged.
+The picker can highlight a single untracked target when it is the only word. With several words, you choose which one gave you trouble. You can still choose any other word or kanji. Check the reading and press **Track** with its name to save. The script asks Migaku to sync and reads the tracking flag back before adding a checkmark. If sync is pending, the checkmark confirms the local save only. Reopen **Track** after syncing to recheck the list. Tracking leaves grades, known status and the card itself unchanged.
+
+**To untrack**, tap one or more **✓ Tracked** entries in Study, card details or Card stats. Tap a marked entry again to keep it. **Done (2)** stops tracking two entries across Migaku, including other cards with the same word and reading. Dismissing the picker without pressing **Done** discards pending removals.
 
 ### Chrome local player
 
@@ -136,7 +138,7 @@ Select Japanese and open [Collection](https://study.migaku.com/collection/) → 
 
 **To mine** shows missing cards first, followed by hard targets and then hard sentences. Within each group, recent misses on the hardest relevant card raise priority, while existing examples lower it. The ranking divides misses by the square root of the number of active cards, counting targets and sentence appearances once per card. No card count removes a word from the list. Each word and reading appears once.
 
-**Untrack?** filters the list to suggestions. Every active target must have at least nine passes in its last ten attempts, including the latest three. A hard sentence or recent reinforcement keeps the word off this list. Expand a word to check the evidence. If it feels easy in context too, you can stop tracking it in Migaku. The filter never changes tracking.
+**Untrack?** filters the list to suggestions. Every active target must have at least nine passes in its last ten attempts, including the latest three. A hard sentence or recent reinforcement keeps the word off this list. Expand a word to check the evidence. If it feels easy in context too, open its card, select **Track**, tap the checked word and press **Done**. The filter never changes tracking.
 
 **✓ Reinforced** shows words that gained an extra custom target card in the last 14 days, newest first. The word must already have appeared on an older active card as a target or in a sentence. Both cards need creation dates. A new sentence mention alone doesn’t count. The word stays in its group but leaves **To mine** for 14 days unless the new target itself turns red.
 
@@ -184,6 +186,7 @@ python3 tools/player.py
 python3 tests/release.py
 python3 tests/snapshot.py
 node tests/mining.mjs
+node tests/tracking.mjs
 for script in *.user.js; do node --check "$script" || exit 1; done
 ```
 

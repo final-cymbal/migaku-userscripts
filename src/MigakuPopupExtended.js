@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.8.0
+// @version      0.8.1
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.meta.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
@@ -1931,8 +1931,8 @@
       if (!valid()) return;
       if (result.error) {dirty=true;status.textContent=result.error;return;}
       if (track) {
-        return showTracking(result.words,valid,word=>
-          readWords({track:true,word,stamp:result.stamp}),n=>{
+        return showTracking(result.words,valid,change=>
+          readWords({track:true,change,stamp:result.stamp}),n=>{
             setTracked(n);
             notifyStats(result);
           },!!result.sentence);
@@ -1991,7 +1991,7 @@
         /^\/study\/?$/.test(location.pathname) && document.querySelector('.MIGAKU-SRS[data-mgk-lang-selected="ja"]') &&
         !store?.isAnswering && !store?.isUndoing && !store?.currentLessonCard && !store?.isAnyModalOpen &&
         store?.isSessionActive!==false && start===stamp() && node.innerText===visibleText;
-      if (!valid() || (input.word && (!store?.currentCard?.id || start!==input.stamp)))
+      if (!valid() || (input.change && (!store?.currentCard?.id || start!==input.stamp)))
         return reply({error:'The card has changed. Open the picker again.'});
       const {words,add,parse,individuals,resolve}=trackingWords();
       const elements=new Map();
@@ -2027,13 +2027,13 @@
       // Validate the card, side, visible text and rendered token identities on
       // every read. A confirmation always goes through Migaku's parser again.
       const key=JSON.stringify([start,visibleText,texts,words]);
-      const cached=!input.word && input.parsedSide?.key===key ? input.parsedSide : null;
+      const cached=!input.change && input.parsedSide?.key===key ? input.parsedSide : null;
       const restore=list=>list.forEach(w=>add(w.dictForm,w.secondary,w.partOfSpeech,{individual:w.individual}));
       if (cached) restore(cached.main);
       const parsed=!!cached || await parse(api,texts);
       const main=words.length;
       const lexical=({dictForm,secondary,partOfSpeech,individual})=>({dictForm,secondary,partOfSpeech,individual});
-      if (parsed && !input.word) parsedSide=cached || {key,main:words.map(lexical)};
+      if (parsed && !input.change) parsedSide=cached || {key,main:words.map(lexical)};
       if (!input.track) {
         // A raw phrase is safe to break down but never a tracking candidate.
         for (const line of texts) {

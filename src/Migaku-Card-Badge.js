@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Card Badge
 // @namespace    local.migaku.card-badge
-// @version      1.9.1
+// @version      1.9.2
 // @description  See review history, find leeches and prioritize tracked words for mining in Collection.
 // @icon         https://study.migaku.com/favicon.ico
 // @license      GPL-3.0
@@ -959,7 +959,7 @@
       if (result.error) { picker.status.textContent=result.error; return; }
       picker.sentence.textContent=result.sentence || item.title;
       picker.sentence.hidden=false;
-      picker.showTracking(result.words,valid,word=>request({word,stamp:result.stamp}),()=>{
+      picker.showTracking(result.words,valid,change=>request({change,stamp:result.stamp}),()=>{
         rememberPicker(session,item,result.words);
         changed=true;
       },!!result.sentence);
