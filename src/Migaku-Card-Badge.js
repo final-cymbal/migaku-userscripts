@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Card Badge
 // @namespace    local.migaku.card-badge
-// @version      1.6.0
+// @version      1.6.1
 // @description  See review history, find leeches and prioritize tracked words for mining in Collection.
 // @icon         https://study.migaku.com/favicon.ico
 // @license      GPL-3.0
@@ -48,15 +48,17 @@
 
   // Read only the first saved SRS database, just as Migaku Custom Stats does.
   // Never create a database on a device which has not synced yet.
-  function readSnapshot() {
+  function readSnapshot(session) {
     return new Promise((resolve, reject) => {
       const open = indexedDB.open('srs');
       open.onupgradeneeded = () => open.transaction.abort();
       open.onblocked = open.onerror = () => reject(new Error('sync'));
       open.onsuccess = () => {
         const db = open.result;
+        if (session !== active) { db.close(); reject(new Error('cancelled')); return; }
         try {
           const tx = db.transaction('data', 'readonly');
+          session.cancel = () => { try { tx.abort(); } catch { /* Already complete. */ } };
           const q = tx.objectStore('data').getAll(undefined, 1);
           tx.onabort = () => reject(new Error('sync'));
           tx.oncomplete = () => {
@@ -82,7 +84,9 @@
       const words = ['cardid','dictform'].every(key => word.has(key));
       const relation = (name, fallback = "''") => word.has(name.toLowerCase()) ? name : fallback;
       const includeWords = words && lang === 'ja';
-      const text = ['targetWord','primary','title','sentence','secondary','pronunciation']
+      // Current snapshots already contain both searchable custom-card labels.
+      const localTitles = card.has('primaryfield') && card.has('secondaryfield');
+      const text = ['targetWord','primaryField','primary','title','sentence','secondaryField','secondary','pronunciation']
         .filter(key => card.has(key.toLowerCase())).map(key => 'substr(' + field(key) + ',1,500)');
       const sql = `
         SELECT CAST(c.id AS TEXT), CAST(d.id AS TEXT), d.name, d.lang, ${field('suspended', '0')},
@@ -113,18 +117,58 @@
       const index = new Map(result.map(([id, deck, name, language, suspended, lesson, course, terms, relations, ...fields]) =>
         [id, { deck, name, language, suspended:!!suspended, course:!!course || !!Number(lesson), lesson:Number(lesson) || null,
           terms:terms || '', relations, fields:fields.filter(f => typeof f === 'string' && f.trim()) }]));
-      return {index,tracked};
+      return {index,tracked,localTitles};
+    }
+
+    // Inflate in small chunks. Reading a large Response into an ArrayBuffer can
+    // keep multiple full copies alive at once, particularly in mobile WebKit.
+    async function unpack(data) {
+      if (data[0]===83 && data[1]===81) return data;
+      const format = data[0]===31 && data[1]===139 ? 'gzip' : 'deflate';
+      let cursor=0;
+      const stream = new ReadableStream({
+        pull(controller) {
+          if (cursor>=data.length) return controller.close();
+          const start=cursor;
+          cursor+=16384;
+          controller.enqueue(data.subarray(start,cursor));
+        }
+      }).pipeThrough(new DecompressionStream(format));
+      const reader=stream.getReader();
+      let bytes, used=0;
+      const chunks=[];
+      for (;;) {
+        const {value,done}=await reader.read();
+        if (done) break;
+        // SQLite header fields are big-endian. A page size of 1 denotes 64 KiB.
+        // Old snapshots can have no valid page count. Fall back to collecting chunks.
+        if (!used && value.length>=100) {
+          const header=new DataView(value.buffer,value.byteOffset,value.byteLength);
+          const page=header.getUint16(16);
+          const length=(page===1 ? 65536 : page)*header.getUint32(28);
+          if (length>=512 && length<=512*1024*1024 && header.getUint32(24)===header.getUint32(92)) {
+            bytes=new Uint8Array(length);
+          }
+        }
+        if (bytes && used+value.length>bytes.length) {
+          chunks.push(bytes.subarray(0,used));
+          bytes=null;
+        }
+        if (bytes) bytes.set(value,used);
+        else chunks.push(value);
+        used+=value.length;
+      }
+      if (bytes) return bytes.subarray(0,used);
+      bytes=new Uint8Array(used);
+      let offset=0;
+      for (const chunk of chunks) { bytes.set(chunk,offset); offset+=chunk.length; }
+      return bytes;
     }
 
     self.onmessage = async ({ data: {bytes: data, wasmBinary, collection, lang} }) => {
       let db, step = 'unpack';
       try {
-        let bytes = data;
-        if (bytes[0] !== 83 || bytes[1] !== 81) {
-          const format = bytes[0] === 31 && bytes[1] === 139 ? 'gzip' : 'deflate';
-          const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream(format));
-          bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-        }
+        const bytes=await unpack(data);
         step = 'sqlite';
         const SQL = await initSqlJs({wasmBinary});
         db = new SQL.Database(bytes);
@@ -151,7 +195,7 @@
           FROM card c LEFT JOIN stats s ON c.id = s.cardId WHERE c.del = 0
         `)[0]?.values || [];
         if (collection) {
-          const {index,tracked} = collectionIndex(db, lang);
+          const {index,tracked,localTitles} = collectionIndex(db, lang);
           const reviewed=[], fresh=[];
           for (const row of rows) {
             const id=row[0], meta=index.get(id);
@@ -164,7 +208,7 @@
               fresh.push({id,meta});
             }
           }
-          self.postMessage({rows:reviewed,tracked,fresh});
+          self.postMessage({rows:reviewed,tracked,fresh,localTitles});
         } else self.postMessage({ rows });
       } catch { self.postMessage({ error: step }); }
       finally { db?.close(); self.close(); }
@@ -187,13 +231,14 @@
   async function load(session) {
     let url, timer;
     try {
-      const bytes = await readSnapshot();
+      const bytes = await readSnapshot(session);
+      session.cancel = null;
       if (session !== active) return;
       const {lib,wasmBinary} = await embeddedSql();
       if (session !== active) return;
       const code = new Blob([lib, '\n;(', workerMain.toString(), ')();'], {type: 'text/javascript'});
       url = URL.createObjectURL(code);
-      const {rows,tracked,fresh} = await new Promise((resolve, reject) => {
+      const {rows,tracked,fresh,localTitles} = await new Promise((resolve, reject) => {
         const worker = session.worker = new Worker(url);
         session.cancel = () => reject(new Error('cancelled'));
         timer = setTimeout(() => reject(new Error('timeout')), 45000);
@@ -206,8 +251,10 @@
         session.tracked = new Map(tracked.map(pair=>[wordKey(pair[0],pair[1]),pair]));
         session.fresh = fresh;
       }
-      if (session.collection) session.items = rows.map(cardRow);
-      else session.cards = new Map(rows.map(row => [row[0], row]));
+      if (session.collection) {
+        session.localTitles = localTitles;
+        session.items = rows.map(cardRow);
+      } else session.cards = new Map(rows.map(row => [row[0], row]));
     } catch (e) {
       if (session !== active) return;
       session.error = ['sync', 'unpack', 'sqlite', 'schema', 'library', 'timeout', 'worker'].includes(e.message) ? e.message : 'load';
@@ -529,6 +576,7 @@
       const lang = channel.dataset.lang;
       const user = document.getElementById('app').__vue_app__.config?.globalProperties?.$pinia?._s?.get('user');
       const one = channel.dataset.cardId;
+      const pending = new Set(one ? [one] : JSON.parse(channel.dataset.ids));
       // Course summaries contain the titles, lesson mapping and lock state
       // missing from many SearchResultCard rows. Read once per reviewed deck.
       const decks=one ? (channel.dataset.course==='yes' ? [channel.dataset.deck] : []) :
@@ -550,7 +598,7 @@
             const c=row.card;
             if (!c || (c.deckId!=null && Number(c.deckId)!==deck)) continue;
             const id=String(c.id ?? c.cardId);
-            if (one && id!==one) continue;
+            if (!pending.has(id)) continue;
             const related=c.relatedLessonId || c.lessonId || row.lessonIdForCard || lesson;
             if (row.isLocked || c.isLocked || c.del || c.seedDel || lockedLessons.has(String(related)) ||
                 (user?.isFreeTrial && !c.isSample)) {
@@ -560,23 +608,26 @@
             }
           }
           if (rows.length) {
+            for (const [id] of rows) pending.delete(id);
             send(rows);
-            if (one) return;
+            if (!pending.size) return;
           }
         } catch { /* Search and exact card lookup remain available. */ }
       }
-      const limit = 500;
-      for (let offset = 0; offset < 100000 && !channel.dataset.stop; offset += limit) {
-        const hits = await api.CardMgr_search({query:'', queryField:'', kind:one ? 'CARD_IDS' : 'ALL',
-                                               ...(one ? {cardIds:[Number(one)]} : {}), deckIds:[],
-                                               typeIds:[], offset, limit, lang});
+      // Request only unresolved IDs. Never page through the full collection.
+      const ids = [...pending].filter(id=>Number.isSafeInteger(Number(id)) && String(Number(id))===id);
+      const limit = 128;
+      for (let offset=0; offset<ids.length && !channel.dataset.stop; offset+=limit) {
+        const batch = new Set(ids.slice(offset,offset+limit));
+        const hits = await api.CardMgr_search({query:'', queryField:'', kind:'CARD_IDS',
+          cardIds:[...batch].map(Number), deckIds:[], typeIds:[], offset:0, limit, lang});
         if (!Array.isArray(hits) || channel.dataset.stop) return;
         const rows = [];
         for (const hit of hits) {
           const c = hit?.card;
           if (!c || !['CustomCard','CourseCard'].includes(hit.type)) continue;
           const cid = String(c.cardId ?? c.id);
-          if (one && cid !== one) continue;
+          if (!batch.has(cid)) continue;
           const course = hit.type === 'CourseCard';
           // Mirror Collection's sample/free-trial check. An unknown access state
           // is not sufficient to open a non-sample course item.
@@ -591,9 +642,8 @@
           const values = [c.targetWord, c.primary, c.secondary].filter(v => typeof v === 'string').map(v => v.slice(0,500));
           rows.push([cid,course,values,c.relatedLessonId || c.lessonId,c.deckId]);
         }
-        send(rows);
-        if (one || hits.length < limit) return;
-        await new Promise(resolve => setTimeout(resolve, 25));
+        if (rows.length || one) send(rows);
+        if (offset+limit<ids.length) await new Promise(resolve=>setTimeout(resolve,35));
       }
     } catch { /* Local word relations, deck and card ID remain available. */ }
   }
@@ -875,10 +925,13 @@
   }
   function enrichTitles(session) {
     if (!session.lang || !session.items.length) return;
+    const needed=session.items.filter(r=>r.meta.course || !session.localTitles || !r.meta.fields.length);
+    if (!needed.length) return;
     const channel = session.channel = document.createElement('script');
     channel.dataset.lang = session.lang;
-    channel.dataset.decks=JSON.stringify([...new Set(session.items.filter(r=>r.meta.course).map(r=>r.meta.deck))]);
-    const byId = new Map(session.items.map(item => [item.id, item]));
+    const byId = new Map(needed.map(item => [item.id, item]));
+    channel.dataset.ids=JSON.stringify([...byId.keys()]);
+    channel.dataset.decks=JSON.stringify([...new Set(needed.filter(r=>r.meta.course).map(r=>r.meta.deck))]);
     channel.addEventListener('mgk-titles', event => {
       if (session !== active) return;
       try {
@@ -1371,6 +1424,7 @@
       active.cancel?.();
       active = null;
     }
+    find('#refresh').disabled=false;
     find('tbody').replaceChildren();
     wordList.replaceChildren();
     find('#copy-words').onclick=null;
@@ -1382,6 +1436,7 @@
     return document.querySelector('.MIGAKU-SRS[data-mgk-lang-selected]')?.getAttribute('data-mgk-lang-selected') || '';
   }
   async function openFinder() {
+    if (dialog.open && active?.loading) return;
     const keepWords=dialog.open && checking && selectedLanguage()==='ja';
     closeFinder();
     setView(keepWords);
@@ -1396,10 +1451,13 @@
       find('#search').placeholder=narrow?'Search cards':'Search words, readings or card ID';
       dialog.showModal();
     }
-    const session = active = {collection:true, lang:selectedLanguage(), path:location.pathname};
+    const session = active = {collection:true, loading:true, lang:selectedLanguage(), path:location.pathname};
+    find('#refresh').disabled=true;
     if (checking) showWords(); else renderResults();
     await load(session);
     if (session !== active || !dialog.open) return;
+    session.loading=false;
+    find('#refresh').disabled=false;
     if (session.items) {
       const decks = new Map(session.items.map(r => [r.meta.deck,r.meta.name]));
       const deck = find('#deck'), pathDeck = session.path.split('/')[3] || '';
@@ -1414,6 +1472,8 @@
   }
   const more=find('#more-filters');
   more.onclick=()=>more.setAttribute('aria-expanded',String(more.getAttribute('aria-expanded')!=='true'));
+  // Keep the overlay's taps out of Collection's page-level handlers.
+  for (const event of ['pointerdown','pointerup','click']) finder.addEventListener(event,e=>e.stopPropagation());
   find('#launch').onclick = find('#refresh').onclick = openFinder;
   find('#close').onclick = () => dialog.close();
   dialog.addEventListener('close', () => { if (!dialog.open && !visit) closeFinder(); });

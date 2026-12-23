@@ -77,11 +77,11 @@ Reveal the answer. The top-right badge shows lifetime passes and failures, count
 | Amber | 70% to less than 85% |
 | Red | Below 70% |
 
-The badge reads the active card ID and opens the local Migaku snapshot in a read-only IndexedDB transaction. A temporary worker uses a pinned copy of sql.js. The script does not grade or reschedule cards. A question mark means the card could not be matched. Tap to retry after syncing.
+The badge reads the active card ID and opens the local Migaku snapshot in a read-only IndexedDB transaction. A temporary worker uses a pinned copy of sql.js. The Card Badge build lets its in-memory database share the worker’s private snapshot buffer to reduce peak memory use. The script does not grade or reschedule cards. A question mark means the card could not be matched. Tap to retry after syncing.
 
 ### Finding hard cards and leeches
 
-Open [Collection](https://study.migaku.com/collection/) or an individual deck, then select **Card stats** above the bottom-right controls. The launcher hides while the native card overlay is open. The panel loads a read-only snapshot on demand. Search available words, readings, deck names or card IDs. Select a numeric column heading to sort, then select it again to reverse the order. The first sort on **Pass rate** shows the lowest percentages first. **Fails** starts with the highest count.
+Open [Collection](https://study.migaku.com/collection/) or an individual deck, then select **Card stats** above the bottom-right controls. The launcher hides while the native card overlay is open. The panel loads one read-only snapshot at a time. Refresh becomes available when loading finishes. It uses saved custom card titles, course summaries and small batches of unresolved card IDs. Search available words, readings, deck names or card IDs. Select a numeric column heading to sort, then select it again to reverse the order. The first sort on **Pass rate** shows the lowest percentages first. **Fails** starts with the highest count.
 
 - **All reviewed** includes cards with at least one graded attempt. For a useful shortlist, try **Min reviews** of 10 and **Max pass %** of 70.
 - **Hard** matches the badge's red dot. It uses up to ten recent attempts and requires at least five.
@@ -153,6 +153,7 @@ Run these commands from the repository root with Python 3 and a current Node.js 
 python3 tools/build.py
 python3 tools/player.py
 python3 tests/release.py
+python3 tests/snapshot.py
 node tests/mining.mjs
 for script in *.user.js; do node --check "$script" || exit 1; done
 ```

@@ -1,6 +1,7 @@
 Third-party software in the Migaku userscripts
 
-Card Badge embeds sql.js 1.13.0. Custom Stats includes sql.js 1.13.0,
+Card Badge embeds sql.js 1.13.0 with a modified in-memory file import.
+Custom Stats includes unmodified sql.js 1.13.0,
 Vue 3.5.44, Pinia 3.0.3, Chart.js 4.5.1 (global assignment removed),
 @kurkle/color and pako 2.1.0. Additional notices follow those licenses.
 Character and rank pairs come from the Migaku Kanji Addon (GPLv3).

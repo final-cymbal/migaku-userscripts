@@ -151,13 +151,25 @@ portable_stats=src
 src=source('Migaku-Card-Badge')
 # Both scripts ship the same pinned SQLite engine. Put its JS loader and WASM
 # in one compressed payload, split at the exact byte offset after decompression.
+# The worker owns an isolated snapshot and opens it read-only. Let the initial
+# sql.js MEMFS import take ownership of its array instead of cloning the whole
+# database. Keep normal copy semantics for every other write and for Custom Stats.
 loader=(cache/'sql.min.js').read_bytes()
+for old, new in [
+    (b'function pa(a,b,c,d,e){', b'function pa(a,b,c,d,e,own){'),
+    (b'a.Ma.write(a,b,c,d,e,void 0)', b'a.Ma.write(a,b,c,d,e,own)'),
+    (b'pa(n,g,0,g.length,0);qa(n)', b'pa(n,g,0,g.length,0,true);qa(n)'),
+]:
+    if loader.count(old) != 1 or b'if(h)return a.Na=b.subarray(c,c+d)' not in loader:
+        raise ValueError('Review the pinned sql.js MEMFS import before updating')
+    loader=loader.replace(old,new)
 sql=loader+wasm
 sha=hashlib.sha256(sql).hexdigest()
 license=(cache/'sql.license').read_text().strip()
 assert src.strip().endswith('})();')
 src=src[:src.rindex('})();')]+'''\n  /* sql.js 1.13.0, dist/sql-wasm.min.js and sql-wasm.wasm
   https://www.npmjs.com/package/sql.js/v/1.13.0
+  Modified by final-cymbal on 2026-12-23 to share the worker-owned input buffer.
   '''+license.replace('\n','\n  ')+'''
   */
   function sqlitePackage() {
@@ -178,7 +190,8 @@ scripts = [
 ]
 third_party = ("""Third-party software in the Migaku userscripts
 
-Card Badge embeds sql.js 1.13.0. Custom Stats includes sql.js 1.13.0,
+Card Badge embeds sql.js 1.13.0 with a modified in-memory file import.
+Custom Stats includes unmodified sql.js 1.13.0,
 Vue 3.5.44, Pinia 3.0.3, Chart.js 4.5.1 (global assignment removed),
 @kurkle/color and pako 2.1.0. Additional notices follow those licenses.
 Character and rank pairs come from the Migaku Kanji Addon (GPLv3).
