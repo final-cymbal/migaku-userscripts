@@ -90,15 +90,15 @@ Open [Collection](https://study.migaku.com/collection/) or an individual deck, t
 
 **Exclude decks** under **All decks → Choose decks…**. Leave the decks you want checked, untick Kanji Academy and press **Apply**. New decks are included automatically. You can also pick one deck directly or return to **All decks**. This changes the card list only. The Tracked view checks every Japanese deck so hidden examples still count.
 
-**Tracking** filters Japanese cards by Migaku’s saved word links. A green check shows matching words and the number beside **Track** counts unique word and reading pairs. Open **Track** to check the live list, including individual kanji the card may not link separately.
+The dropdown beside the deck selector filters Japanese cards by word tracking. The **Tracked** button in the header opens the separate [Tracked words view](#tracked-words).
 
 | Filter | What it shows |
 | --- | --- |
-| To track | Active cards below 70% over their last 5–10 attempts with word links and no tracked match. A single linked target gets a suggestion. For sentences, choose the word yourself. |
-| Tracked | At least one linked word is tracked. |
-| Target ✓ / Sentence | A tracked target or a tracked non-target word, respectively. A card can match both through different words. |
-| No match | The card has word links and none match a tracked word and reading. |
-| No links | The snapshot can’t establish tracking for this card. Open **Track** to check it. |
+| All | Every card that matches your other filters, including cards without saved word links. |
+| To track | Active cards below 70% over their last 5–10 attempts with saved word links and no tracked match. For sentences, choose the word yourself. |
+| Tracked | Cards with at least one tracked target or sentence word. |
+
+A green check shows matching words and the number beside **Track** counts unique word and reading pairs. Open **Track** to check the live list, including individual kanji the card may not link separately.
 
 **Track a word from a difficult card** by selecting **Track** beside a Japanese custom or unlocked course card. This opens the same picker as in Study and works even without PopupExtended installed.
 

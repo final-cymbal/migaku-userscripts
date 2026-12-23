@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Card Badge
 // @namespace    local.migaku.card-badge
-// @version      1.8.0
+// @version      1.8.1
 // @description  See review history, find leeches and prioritize tracked words for mining in Collection.
 // @icon         https://study.migaku.com/favicon.ico
 // @license      GPL-3.0
@@ -871,10 +871,9 @@
           <input type="search" id="search" placeholder="Search cards" aria-label="Search reviewed cards">
           <select id="deck" aria-label="Deck" disabled><option value="">All decks</option></select>
           <select id="word-filter" title="Filter by tracked word links" aria-label="Filter by word tracking" hidden>
-            <option value="">Tracking</option><option value="suggest">To track</option>
-            <option value="any">Tracked</option><option value="target">Target ✓</option>
-            <option value="sentence">Sentence</option><option value="none">No match</option>
-            <option value="unknown">No links</option>
+            <option value="">All</option>
+            <option value="suggest">To track</option>
+            <option value="any">Tracked</option>
           </select>
         </div>
         <div class="row" id="modes">
@@ -1334,8 +1333,8 @@
     const valid=(key,value)=>Array.from(panel.querySelectorAll('[data-'+key+']')).some(el=>el.dataset[key]===value);
     const count=(n,min,fallback)=>Number.isSafeInteger(n) && n>=min ? n : fallback;
     excluded=new Set(Array.isArray(state.excluded)?state.excluded.filter(x=>typeof x==='string'):[]);
-    wordFilter.value=state.wordFilter || '';
-    if (wordFilter.selectedIndex<0) wordFilter.value='';
+    // Removed filters (including No links) must not leave the list empty.
+    wordFilter.value=['suggest','any'].includes(state.wordFilter) ? state.wordFilter : '';
     leechLimit=count(state.leechLimit,1,8);
     setMode(valid('mode',state.mode)?state.mode:'all');
     group=valid('group',state.group)?state.group:'mine';
@@ -1377,8 +1376,7 @@
       mode === 'recovered' ? 'At least '+minFails+' lifetime misses, 9 or 10 passes out of 10 and all last 3 passed. ' :
       mode === 'leech' ? 'Leeches have at least ' + minFails + ' lifetime failures. Change Min fails to adjust. ' : '') +
       (filter==='suggest' ? 'Hard cards with no tracked word links. Choose which word caused the miss.' :
-        filter==='unknown' ? 'No saved links. Open Track to check a card directly.' :
-        filter==='none' ? 'Cards with saved word links, none of them tracked.' :
+        filter==='any' ? 'These cards have at least one tracked target or sentence word.' :
         session.lang==='ja' ? 'Select Track to choose a word, or the title to open the card.' :
         'Select a title to open the card. Use Back to return here.');
     for (const btn of panel.querySelectorAll('[data-sort]')) {

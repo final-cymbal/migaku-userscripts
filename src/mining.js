@@ -46,13 +46,10 @@ function suggestsTrack(item,words) {
 }
 
 function matchesTracking(item,tracked,filter) {
-  if (!filter || !tracked) return true;
-  const words=cardWords(item,tracked);
-  if (!words) return filter==='unknown';
-  if (filter==='suggest') return suggestsTrack(item,words);
-  if (filter==='any') return words.hits.size>0;
-  if (filter==='none') return !words.hits.size;
-  return filter==='target' ? words.target : filter==='sentence' && words.sentence;
+  if (!tracked) return true;
+  if (filter==='suggest') return suggestsTrack(item,cardWords(item,tracked));
+  if (filter==='any') return !!cardWords(item,tracked)?.hits.size;
+  return true;
 }
 
 // The picker verifies a save against the live word list. Invalidate matching

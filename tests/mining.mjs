@@ -89,14 +89,18 @@ for (const [recent,expected] of [['1222222222',true],['2222222222',true],['22222
 const checked=new Map([[wordKey('雨','あめ'),['雨','あめ']]]);
 const linked=card('hard',[term(),term(1),term(),['雨','さめ','noun',1]]);
 const match=(c,filter)=>matchesTracking(c,checked,filter);
-assert.ok(match(linked,'target') && match(linked,'any') && !match(linked,'sentence'));
+assert.ok(match(linked,'any') && linked.words.target && !linked.words.sentence);
 assert.equal(linked.words.hits.size,1);
 assert.ok(!match(linked,'suggest'));
 const otherReading=card('hard',[['雨','さめ','noun',1]]);
 const phrase=card('hard',[fast(1),late()]);
-assert.ok(match(otherReading,'none') && match(otherReading,'suggest'));
+assert.ok(!match(otherReading,'any') && match(otherReading,'suggest'));
 assert.ok(match(phrase,'suggest') && !phrase.words.single);
-assert.ok(!match(card('hard',[]),'none') && match(card('hard',[]),'unknown'));
+const withoutLinks=card('hard',[]);
+assert.ok(match(withoutLinks,'') && !match(withoutLinks,'suggest') && !match(withoutLinks,'any'));
+for (const old of ['target','sentence','none','unknown']) {
+  assert.ok(match(withoutLinks,old) && match(linked,old));
+}
 assert.ok(!match(card('easy',[fast(1)]),'suggest'));
 assert.ok(!match(card('hard',[fast(1)],true),'suggest'));
 const locked=card('hard',[fast(1)]);
@@ -106,7 +110,8 @@ const single=card('hard',[late(1)]);
 assert.ok(match(single,'suggest') && single.words.single==='遅い');
 const pending={tracked:checked,items:[phrase,single],fresh:[]};
 recordTracking(pending,{dictForm:'遅い',secondary:'おそい'});
-assert.ok(!match(phrase,'suggest') && match(phrase,'sentence') && match(single,'target'));
+assert.ok(!match(phrase,'suggest') && match(phrase,'any') && phrase.words.sentence);
+assert.ok(match(single,'any') && single.words.target);
 assert.equal((await indexWords(pending,()=>true)).totals.target,1);
 
 const mastered=card('easy',[term(1)]);
