@@ -5,9 +5,55 @@ const wordKey = (form,reading) => JSON.stringify([form,reading || '']);
 const buckets = ['missing','target','context','watch','stable'];
 const reasons = ['No card','Hard target','Hard sentence','Watch','Stable'];
 
+const dayMs = 86400000;
+const reinforceDays = 14;
+
+function recovered(info) {
+  return info.recent.length===10 && info.rate>=9 && info.recent.endsWith('222');
+}
+
+// Use the newest active custom target. An incidental sentence hit or first
+// card alone cannot be evidence of an additional target card.
+function rankWord(w,now) {
+  let targets=0, green=0, early=false, oldest=Infinity, newest;
+  w.support=0;
+  w.misses=0;
+  for (const link of w.links) {
+    const {meta,info}=link.item;
+    if (meta.suspended) continue;
+    w.support++;
+    const created=Number(meta.created);
+    if (created>0 && created<=now) {
+      oldest=Math.min(oldest,created);
+      if (link.target && !meta.course && created>=now-reinforceDays*dayMs &&
+          (!newest || newest.item.meta.created<created)) newest=link;
+    }
+    if (link.target) {
+      targets++;
+      if (info?.level==='easy') green++;
+      if (!info || info.level==='neutral') early=true;
+    }
+    // Rank on the hardest relevant card. Repetition in long sentences
+    // should never by itself inflate the number of misses.
+    if (link.hard && link.target===(w.red>0)) {
+      w.misses=Math.max(w.misses, info.recent.length-info.rate);
+    }
+  }
+  const stable=targets>0 && green===targets;
+  w.priority = !w.links.length && !w.hasCard ? 0 : w.red ? 1 : w.contextRed ? 2 : stable ? 4 : 3;
+  w.reason = reasons[w.priority];
+  if (w.priority===3) w.reason = !w.links.length ? 'Check sync' : !w.support ? 'Suspended only' :
+    !targets ? (w.targets ? 'Targets paused' : 'Sentence only') : early ? 'Few reviews' : 'Mixed results';
+  if (newest && oldest<newest.item.meta.created) {
+    w.reinforced=newest;
+    w.added=newest.item.meta.created;
+  }
+  w.mine=w.priority<3 && (!w.reinforced || w.reinforced.hard);
+}
+
 // Do the join only on opening Tracked. Yield between batches on slower phones.
 // Card links come from the same snapshot as the grades, including new cards.
-async function indexWords(session, isCurrent) {
+async function indexWords(session, isCurrent, now=Date.now()) {
   const words = new Map();
   for (const [key,[form,reading,hasCard]] of session.tracked) {
     words.set(key,{form,reading,hasCard,search:normalize(form+' '+reading),links:[],targets:0,red:0,contextRed:0});
@@ -38,19 +84,14 @@ async function indexWords(session, isCurrent) {
     }
   }
   const result = Array.from(words.values());
-  const totals = {all:result.length,mine:0,missing:0,target:0,context:0,watch:0,stable:0};
+  const totals = {all:result.length,mine:0,missing:0,target:0,context:0,watch:0,stable:0,reinforced:0};
   for (const w of result) {
-    const current = w.links.filter(l=>l.target && !l.item.meta.suspended);
-    const green = current.length && current.every(l=>l.item.info?.level==='easy');
-    w.priority = !w.links.length && !w.hasCard ? 0 : w.red ? 1 : w.contextRed ? 2 : green ? 4 : 3;
-    w.reason = reasons[w.priority];
-    if (w.priority===3) w.reason = !w.links.length ? 'Check sync' : w.links.every(l=>l.item.meta.suspended) ? 'Suspended only' :
-      !current.length ? (w.targets ? 'Targets paused' : 'Sentence only') :
-      current.some(l=>!l.item.info || l.item.info.level==='neutral') ? 'Few reviews' : 'Mixed results';
-    if (w.priority<3) totals.mine++;
+    rankWord(w,now);
+    if (w.mine) totals.mine++;
+    if (w.reinforced) totals.reinforced++;
     totals[buckets[w.priority]]++;
   }
-  result.sort((a,b)=>a.priority-b.priority || b.red-a.red || b.contextRed-a.contextRed ||
-    a.targets-b.targets || a.form.localeCompare(b.form));
+  result.sort((a,b)=>a.priority-b.priority || b.misses-a.misses || a.support-b.support ||
+    b.red-a.red || b.contextRed-a.contextRed || a.form.localeCompare(b.form));
   return {result,totals};
 }

@@ -30,6 +30,7 @@ async function read(bytes, collection=true) {
   const result = await read(db);
   assert.equal(result.localTitles,true);
   assert.deepEqual(result.rows[0].slice(0,6),['12',10,2,1,3,'221']);
+  assert.equal(result.rows[0][6].created,1700000000000);
   assert.deepEqual(result.rows[0][6].fields,['店','みせ']);
   for (const data of [gzipSync(db),deflateSync(db),gzipSync(legacy)]) {
     assert.deepEqual(await read(data),result);
@@ -44,11 +45,11 @@ with tempfile.TemporaryDirectory() as folder:
     file = Path(folder) / 'fixture.sqlite'
     db = sqlite3.connect(file)
     db.executescript("""
-        CREATE TABLE card(id INTEGER, deckId INTEGER, interval INTEGER, primaryField TEXT, secondaryField TEXT, del INTEGER);
+        CREATE TABLE card(id INTEGER, deckId INTEGER, interval INTEGER, primaryField TEXT, secondaryField TEXT, created INTEGER, del INTEGER);
         CREATE TABLE deck(id INTEGER, name TEXT, lang TEXT, del INTEGER);
         CREATE TABLE review(id INTEGER, cardId INTEGER, day INTEGER, type INTEGER, del INTEGER);
         INSERT INTO deck VALUES (1,'Demo','ja',0);
-        INSERT INTO card VALUES (12,1,10,'店','みせ',0);
+        INSERT INTO card VALUES (12,1,10,'店','みせ',1700000000000,0);
         INSERT INTO review VALUES (3,12,3,1,0),(1,12,2,2,0),(2,12,3,2,0),(4,12,4,1,1);
         CREATE TABLE extra(data BLOB);
         INSERT INTO extra VALUES(randomblob(131072));

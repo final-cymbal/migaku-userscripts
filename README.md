@@ -86,10 +86,13 @@ Open [Collection](https://study.migaku.com/collection/) or an individual deck, t
 - **All reviewed** includes cards with at least one graded attempt. For a useful shortlist, try **Min reviews** of 10 and **Max pass %** of 70.
 - **Hard** matches the badge's red dot. It uses up to ten recent attempts and requires at least five.
 - **Leeches** starts at eight lifetime failures. Edit **Min fails** to change the threshold. This filter is local to the panel and never tags or suspends cards.
+- **[Recovered](screenshots/Recovered-Phone.png)** uses the same lifetime failure threshold as Leeches. A card qualifies after at least nine passes in its last ten graded attempts, including the last three. A green check in either view shows the recent score beside the lifetime stats.
 
-**Track a word from a difficult card** with Migaku Card Badge. In **Leeches**, **Hard** or **All reviewed**, select **Track** beside a Japanese custom or unlocked course card. This opens the same picker as in Study and works even without PopupExtended installed.
+**Track a word from a difficult card** by selecting **Track** beside a Japanese custom or unlocked course card. This opens the same picker as in Study and works even without PopupExtended installed.
 
-On phones, tap **Filters** for the failure threshold, minimum reviews, maximum pass rate and suspended cards. **Search** opens the keyboard only when tapped.
+On smaller screens, tap **Filters** for the failure threshold, minimum reviews, maximum pass rate, suspended cards and **Reset**. The search keyboard stays closed until you tap the field.
+
+Card stats remembers the view, deck, thresholds, sort order and tracked group in this browser for each language. Opening a deck directly takes precedence over the saved Collection filter. **Reset** restores the defaults for the current page. Saved preferences exclude searches, card text and review history.
 
 For custom cards, Track checks the card ID and deck directly even when Collection search misses a word or sentence. For Academy decks, Card Stats reads titles from Migaku’s course summaries. If a row still shows a card ID, tap **Track** to check the card directly. Locked cards stay unavailable. A kanji needs a recognized dictionary entry to be tracked.
 
@@ -97,7 +100,7 @@ The picker preselects a single identified target if it is untracked. Keep that s
 
 The panel normally shows the selected language and hides suspended cards. **Last 10** shows passes out of the available recent attempts. The other rates and counts cover all saved graded attempts, including retries. A daily first-try statistic can differ.
 
-Select a custom or unlocked course card title to open Migaku’s own viewer in the existing tab. If the search results lack lesson information, the script checks the exact course item and can open the course list in the same tab. Use the card’s Back control to return to the same search, filters, sort order, page and scroll position. This state lasts while the page is running. To delete a card, use Migaku’s own delete control and confirmation in the viewer. No failure threshold changes a word or deletes a card. After a confirmed deletion Migaku may show a neighbouring card before you press Back. If Migaku's search module is unavailable, the panel uses local words or card IDs. Use **Refresh** after syncing.
+Select a custom or unlocked course card title to open Migaku’s own viewer in the existing tab. If the search results lack lesson information, the script checks the exact course item and can open the course list in the same tab. Use the card’s Back control to return to the same search, filters, sort order, page and scroll position. The search text, page and scroll position last while the page is running. To delete a card, use Migaku’s own delete control and confirmation in the viewer. No failure threshold changes a word or deletes a card. After a confirmed deletion Migaku may show a neighbouring card before you press Back. If Migaku's search module is unavailable, the panel uses local words or card IDs. Use **Refresh** after syncing.
 
 ### Tracked words
 
@@ -111,7 +114,11 @@ Select Japanese and open [Collection](https://study.migaku.com/collection/) → 
 | Watch | Mixed results, too few reviews, only easy or unrated sentence links, suspended targets, or incomplete sync. |
 | Stable | At least one active target, all active targets green and no red sentence. Lowest priority. |
 
-**To mine** combines the first three groups. Each tracked form and reading appears once. A hard target wins if both roles are hard. For example, a word with two green targets and one hard sentence goes in **Hard sentence**. Failing that sentence could be about another word. Tap the row to check individual cards and recent passes, then tap a card to open it. Back returns to the list. The checker never changes grades, tracking or cards.
+**To mine** shows missing cards first, followed by hard targets and then hard sentences. Within each group, words with more misses on their hardest relevant card come first. Fewer active cards break ties. Each word and reading appears once.
+
+**✓ Reinforced** shows words that gained an extra custom target card in the last 14 days, newest first. The word must already have appeared on an older active card as a target or in a sentence. Both cards need creation dates. A new sentence mention alone doesn’t count. The word stays in its group but leaves **To mine** for 14 days unless the new target itself turns red.
+
+Tap a word to see recent results and open its cards. For example, two green targets and one red sentence put a word in **Hard sentence**. Check what made that sentence hard before mining another example. A hard target wins if both roles are hard. The checker leaves grades, tracking and cards unchanged.
 
 The same red and green thresholds as the badge apply to the latest 5–10 graded attempts. **Target** and **Sentence** count distinct linked cards across all Japanese decks, including new and suspended cards. Suspended cards do not affect difficulty. A repeated word counts once per card, with target taking precedence. Sentence counts use Migaku’s saved non-target word links. Unlinked text or a kanji inside a compound does not count as a separate match. If Migaku marks a word as having a card but its links are missing, **Check sync** keeps it in Watch.
 
