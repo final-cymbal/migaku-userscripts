@@ -39,6 +39,9 @@ function rankWord(w,now) {
       w.misses=Math.max(w.misses, info.recent.length-info.rate);
     }
   }
+  // One failure on a card with many alternatives is weaker evidence for
+  // mining yet another example. Never hide a word just for its card count.
+  w.score=w.misses / Math.sqrt(w.support || 1);
   const stable=targets>0 && green===targets;
   w.priority = !w.links.length && !w.hasCard ? 0 : w.red ? 1 : w.contextRed ? 2 : stable ? 4 : 3;
   w.reason = reasons[w.priority];
@@ -91,7 +94,7 @@ async function indexWords(session, isCurrent, now=Date.now()) {
     if (w.reinforced) totals.reinforced++;
     totals[buckets[w.priority]]++;
   }
-  result.sort((a,b)=>a.priority-b.priority || b.misses-a.misses || a.support-b.support ||
+  result.sort((a,b)=>a.priority-b.priority || b.score-a.score || a.support-b.support ||
     b.red-a.red || b.contextRed-a.contextRed || a.form.localeCompare(b.form));
   return {result,totals};
 }

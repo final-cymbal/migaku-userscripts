@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Custom Stats
 // @namespace    http://tampermonkey.net/
-// @version      0.3.1
+// @version      0.3.2
 // @author       sguadalupe
 // @description  More stats for Migaku Memory.
 // @license      GPL-3.0
@@ -27,6 +27,25 @@
 // against the public migaku-official/Migaku-Kanji-Addon addon/kanji.db.
 // Only characters and numeric ranks are included. No extra download at install.
 (function () {
+let refreshStats;
+const onStatsRoute = () => /^[/]statistic[/]?$/.test(location.pathname);
+function onRoute() {
+  if (refreshStats) refreshStats();
+  else if (onStatsRoute()) startDashboard();
+}
+  for (const method of ["pushState", "replaceState"]) {
+    const original = history[method];
+    history[method] = function(...args) {
+      original.apply(this, args);
+      onRoute();
+    };
+  }
+  window.addEventListener("popstate", onRoute);
+  window.addEventListener("hashchange", onRoute);
+  new MutationObserver(onRoute).observe(document.body, { childList: true, subtree: true });
+  onRoute();
+
+function startDashboard() {
 function decodePortable(payload) {
   const text = atob(payload);
   const bytes = new Uint8Array(text.length);
@@ -5054,7 +5073,7 @@ line.match(/(\w+\.vue[?:])/)
       const data = await new Promise((resolve, reject) => {
         const transaction = idb.transaction([DB_CONFIG.OBJECT_STORE], "readonly");
         const objectStore = transaction.objectStore(DB_CONFIG.OBJECT_STORE);
-        const getAllRequest = objectStore.getAll();
+        const getAllRequest = objectStore.getAll(undefined, 1);
         transaction.oncomplete = () => {
           logger.debug("Read transaction completed");
         };
@@ -11417,23 +11436,14 @@ line.match(/(\w+\.vue[?:])/)
   }
   let queued = false;
   function scheduleReconcile() {
-    if (queued) return;
+    if (queued || (!mounted && !onStatsRoute())) return;
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
       reconcile();
     });
   }
-  for (const method of ["pushState", "replaceState"]) {
-    const original = history[method];
-    history[method] = function(...args) {
-      original.apply(this, args);
-      scheduleReconcile();
-    };
-  }
-  window.addEventListener("popstate", scheduleReconcile);
-  window.addEventListener("hashchange", scheduleReconcile);
-  new MutationObserver(scheduleReconcile).observe(document.body, { childList: true, subtree: true });
+  refreshStats = scheduleReconcile;
   scheduleReconcile();
   function scheduleStudyRollover() {
     window.setTimeout(() => {
@@ -11983,6 +11993,7 @@ tZmPLAKsMfMhNFn5zczzT47W5iygiV9nZjPrgmYTpr94N2CDmb9Mqm/MudmXdDm4ULIWPvaD9jQxNuMp
 219s8secRGXEUd7LyRZO0fMzhRiR8dHwLof47n8esFz+DsTRmLUUgMNxxNjua50Xr7F/JHKYX9R8kDO33WmEWcsj5k+eq2tNaT7h0GdnesDnQtnci5LXxq6jWK81LVAOa8hXkPgHwRz+ULtg1XJYJjiVM9E0Rr1Yl5ObDO6l8CNN1hPzpQm0c9bnYAncS8UPLeCMcykalHOxJO5lwT+gJsa2irk1ibm1ymFL/v6bwy4FG0zcBoKt+FSLGNttrQvWK4et+VyBw6xygcif5MAZ+eHc0LEbzXACMbZ13QuE3pUDJ+WHcyswlXwrFCJnYTPZEH12LVjNm8xStmbiUoNqFpBKJKmiXMrOTFzqdW2qdAK6M5b3SCxCQFEzFeM7fa1+iOp/KkcFmkiKFWf8qkmaBhGVIqqbv3lzqeT/kVQGSdUoKBXsnidVmMozcax5RkLZ3UxDxqZ8lSkTvi0Pv8rxx43y6qMAnk24bQ6e11a2UH3Z87ZCjO0I1/z9mHrqwS2mXpNMtsOdxj+ict54m8Hxh+7/iCdspdgfmXFLY+LTqLGQr+DAGwuH67uYYFUOnMrh0vxhwOFtDQvAMdsILsMfBtv4AGSZvyUSnMjhsvxhwOFKLvnbMcFXOVyOb2rmzA4Z2qxtxu43mWLeTi2rPP/Y2Ez8DKL0M9Cu2J4jkshF+AfzFc000HTkj/Z0rshVLlKJoMpmGmg6BUj7Nlckm4tUIaiqmZyY8WAgbfyOHJE1xFWoRt7VzVSDmc4KymuYJJXMpZzJ6WImV2Y6QegHqQwu5UbOmkS1iGrznnM5f8MkqYSdJOXOP1Hnzdast925AnElcal65KyfT6p0Qak0LsWRuvmknM4WSDFu17+REnOkDv47qdwUn/xMyqVgirG//xup3BR3
 kVTRn0hpr3LAODGoHoNYlWnK1IA/MwkoHSvnmznkE2jIn5q7SeBw7Z8L8MOvkrjAs7o/F2jMOwMX2Nng5wJNeHfYQwKr/kGgKe8QXODXBvmKJJ+AmncJEhBe0vD5dk/uGMm9mvExci8xmxpQE92bg63hXs35AMkZvRO0ulwsmXtp+OhITOl7dfPVVmxM7q+wHnyI3EcCVav/IACLfAKJXOBM6/yzsrjcGLR8sOQCI+QfBSzyCWSTgO14+ccktHH7ScUW/BFIjO23WvnKhcMHc+Dk/HBu6CccbsmrnpjSo6rnSz1fBj151R8ggduFfxDIzSAXSOICzwv/kH7utiMukMYFHnr/qKCQTyDuIAnc9c6fRF4RteJVzwW+WP4gkKsDF3jCBWSrnxdya17/h0jgaOGfFzIX2MUFzhfIRU4MbXhL4AK9av+YC4t8AjGHqaAH1y5Q0AnkK3jxdsBhO6lANSXlwFeJKW2Xf1maLwdteSvgAuF1f15RvKGtOUICC+v8vKK4QDIXWFXn58XcjrcFLmDf5OfFzAUSdLyx/yjApHz1kMQF3hX6MYZC+QTSSMD2U6EChRRzlEqhPW8JxNhqGxQopMQc+GB+ODf0VQ534K2Aw3ObFgidnQPHHpOs17IcvGAZdySuE1Fnoi6cl3+Us/gHuUE/LEDy4uvKdzwRdTfLJRT+Uc7iH+S2FKZ8HpesnRPJsZl7mKPcSvY2ou1EO4h28u1BfBsWZW1F0k8C7P43AbIpgLiratf/AwwZOs9eEQoA
 `;}
+}
 })();
 
 /*

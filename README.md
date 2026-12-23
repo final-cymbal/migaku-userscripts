@@ -40,7 +40,7 @@ These scripts run on the Migaku website. The native iOS app does not load browse
 
 **Migaku Mobile 2.0** applies Migaku's dark palette on the Study website. It isolates the app's automatic colour preference from phone changes and leaves saved theme and swipe settings alone. Use Migaku's own swipe option. If iOS Dark Mode still blanks the page, exclude study.migaku.com from any separate Safari darkening extension or temporarily switch iOS to Light and reload. The mobile palette stays dark even with iOS in Light.
 
-**Custom Stats** stacks charts in a single column on narrow screens. The **Decks** and **Layout** buttons sit above the charts. Tap **Layout** to edit the original grid. The compact view follows the saved order without changing your layout.
+**Custom Stats** starts its chart libraries when you first open Statistics. It stacks charts in a single column on narrow screens. The **Decks** and **Layout** buttons sit above the charts. Tap **Layout** to edit the original grid. The compact view follows the saved order without changing your layout.
 
 If an early ZIP install has updates disabled or no update URL, use the ZIP above once. If `raw.githubusercontent.com` is blocked on your network, the ZIP also works for manual updates.
 
@@ -114,7 +114,7 @@ Select Japanese and open [Collection](https://study.migaku.com/collection/) → 
 | Watch | Mixed results, too few reviews, only easy or unrated sentence links, suspended targets, or incomplete sync. |
 | Stable | At least one active target, all active targets green and no red sentence. Lowest priority. |
 
-**To mine** shows missing cards first, followed by hard targets and then hard sentences. Within each group, words with more misses on their hardest relevant card come first. Fewer active cards break ties. Each word and reading appears once.
+**To mine** shows missing cards first, followed by hard targets and then hard sentences. Within each group, recent misses on the hardest relevant card raise priority, while existing examples lower it. The ranking divides misses by the square root of the number of active cards, counting targets and sentence appearances once per card. No card count removes a word from the list. Each word and reading appears once.
 
 **✓ Reinforced** shows words that gained an extra custom target card in the last 14 days, newest first. The word must already have appeared on an older active card as a target or in a sentence. Both cards need creation dates. A new sentence mention alone doesn’t count. The word stays in its group but leaves **To mine** for 14 days unless the new target itself turns red.
 

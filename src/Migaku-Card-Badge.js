@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Card Badge
 // @namespace    local.migaku.card-badge
-// @version      1.7.0
+// @version      1.7.1
 // @description  See review history, find leeches and prioritize tracked words for mining in Collection.
 // @icon         https://study.migaku.com/favicon.ico
 // @license      GPL-3.0
@@ -888,7 +888,7 @@
         <div class="mining-info">
           <button id="reinforced" data-group="reinforced" title="Additional custom targets in the past 14 days">✓ Reinforced <b>–</b></button>
           <details id="rules"><summary>How it works</summary><div>
-          <p>To mine starts with missing cards, then hard targets, then hard sentences. Within each group, more recent misses on the hardest linked card come first. Fewer active cards break ties.</p>
+          <p>To mine starts with missing cards, then hard targets, then hard sentences. Recent misses raise priority within a group. More active examples lower it. Check the sentence before adding a card, especially if the targets are green.</p>
           <p>Reinforced means you added a custom target in the last 14 days for a word already linked to another active card. It stays out of To mine for 14 days unless the new card turns red. The five group counts still include it.</p>
           <p>Hard means below 70% over the latest 5–10 grades. A hard sentence takes priority over green targets.</p>
           <p>Stable means every active target is green (at least 85%) and there’s no hard sentence. Watch covers the rest, including missing links flagged for sync. Counts include new and suspended cards across all Japanese decks. Suspended cards don’t affect difficulty. A card counts once, as a target first or otherwise a sentence, using Migaku’s saved word links. Tap a row to see its cards.</p>

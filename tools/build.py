@@ -49,7 +49,7 @@ def replace_icon(js):
 stats=txt('stats.js')
 head,body=stats.split('// ==/UserScript==',1)
 header=replace_icon(re.sub(r'^// @(require|grant|connect)\s+.*\n','',head,flags=re.M))+'// @grant        none\n// ==/UserScript==\n'
-header = re.sub(r'(?m)^// @version +.*$', '// @version      0.3.1', header)
+header = re.sub(r'(?m)^// @version +.*$', '// @version      0.3.2', header)
 # Include the results of only the three level queries, in the same order used
 # by the original script. No meanings, stories or study data are embedded.
 db=sqlite3.connect('file:'+str(cache/'kanji.db')+'?mode=ro',uri=True)
@@ -97,6 +97,16 @@ j=body.index('      if (!SQL)',i)
 body=body[:i]+'''      const SQL = await initSqlJs({wasmBinary:pako.inflate(decodePortable(portableWasm()))});
 '''+body[j:]
 assert 'KANJI_BY_' not in body and 'KANJI_DB_URL' not in body and 'GM_xmlhttpRequest' not in body
+# Start the chart libraries only on first visiting Statistics. Keep a single
+# copy of the upstream SPA route hooks, including its initial route check.
+i=body.index('  for (const method of ["pushState", "replaceState"])')
+j=body.index('  function scheduleStudyRollover()',i)
+route_hooks=body[i:j].replace('scheduleReconcile','onRoute')
+body=body[:i]+'  refreshStats = scheduleReconcile;\n  scheduleReconcile();\n'+body[j:]
+assert 'STATS_ROUTE: "/statistic"' in body and body.count('objectStore.getAll()')==1
+body=body.replace('objectStore.getAll()', 'objectStore.getAll(undefined, 1)')
+body=body.replace('function scheduleReconcile() {\n    if (queued) return;',
+    'function scheduleReconcile() {\n    if (queued || (!mounted && !onStatsRoute())) return;')
 # Use local CommonJS exports to prevent conflicts with the site's globals.
 def modulewrap(var, source):
  return '''\nconst '''+var+''' = (() => {
@@ -131,6 +141,14 @@ src=header+'''
 // against the public migaku-official/Migaku-Kanji-Addon addon/kanji.db.
 // Only characters and numeric ranks are included. No extra download at install.
 (function () {
+let refreshStats;
+const onStatsRoute = () => /^[/]statistic[/]?$/.test(location.pathname);
+function onRoute() {
+  if (refreshStats) refreshStats();
+  else if (onStatsRoute()) startDashboard();
+}
+'''+route_hooks+'''
+function startDashboard() {
 function decodePortable(payload) {
   const text = atob(payload);
   const bytes = new Uint8Array(text.length);
@@ -140,6 +158,7 @@ function decodePortable(payload) {
 '''+libs+'\n;\n'+body+'''
 function portableLevels() {return '''+encode(kanji)+''';}
 function portableWasm() {return '''+encode(wasm)+''';}
+}
 })();
 
 /*

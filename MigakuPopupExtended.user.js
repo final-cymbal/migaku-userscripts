@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.7.2
+// @version      0.7.3
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.meta.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
@@ -942,10 +942,13 @@
   }
   // Observe newly added subtrees. A periodic check covers shadow roots attached
   // to elements that were already present when their parent was observed.
+  // The userscripts' own panels never contain a Migaku dictionary. Avoid
+  // observing hundreds of row changes on every Card stats search or sort.
+  const toolPanels = new Set(['mgk-review-badge','mgk-card-finder','mgk-stats-track','mpkt-study-tools','mpkt-editor']);
   function discoverRoots(node, deep = false) {
     const visit = element => {
       const root = element.shadowRoot;
-      if (!root || (!deep && observedRoots.has(root))) return;
+      if (!root || toolPanels.has(element.id) || (!deep && observedRoots.has(root))) return;
       observeRoot(root);
       discoverRoots(root, deep);
     };

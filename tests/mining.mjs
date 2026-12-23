@@ -73,6 +73,14 @@ const trouble = card('hard',[fast(1)]);
 trouble.info.rate=4;
 const ranked=await indexWords({tracked,items:[trouble,card('hard',[late(1),green(1)]),card('easy',[green()])],fresh:[]},()=>true);
 assert.deepEqual([...ranked.result].filter(w=>w.red).map(w=>w.form),['早い','遅い','上手']);
+// A single extra miss shouldn't outrank a word with much less coverage.
+// Count targets and sentence examples once each, never suspended cards.
+const sparse=card('hard',[late(1)]);
+sparse.info.rate=5;
+const many=await indexWords({tracked,items:[trouble,sparse,card('easy',[fast(1)]),
+    card('easy',[fast(),fast()]),card('easy',[late()],true)],fresh:[]},()=>true);
+const hard=many.result.filter(w=>w.red);
+assert.deepEqual([...hard].map(w=>[w.form,w.support,w.mine]),[['遅い',1,true],['早い',3,true]]);
 for (const [recent,expected] of [['1222222222',true],['2222222222',true],['2222222212',false],
     ['222222222',false],['1122222222',false]]) {
   assert.equal(recovered({recent,rate:recent.split('2').length-1}),expected);
