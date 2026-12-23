@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
 const source = readFileSync(new URL('../src/mining.js', import.meta.url), 'utf8');
-const { indexWords, wordKey, recovered, matchesTracking, recordTracking } = runInNewContext(source + '\n({indexWords,wordKey,recovered,matchesTracking,recordTracking})', { performance, setTimeout });
+const { indexWords, wordKey, recovered, matchesTracking, recordTracking, rememberPicker, cardStatus, shortlist } = runInNewContext(source + '\n({indexWords,wordKey,recovered,matchesTracking,recordTracking,rememberPicker,cardStatus,shortlist})', { performance, setTimeout });
 const tracked = new Map();
 function track(form, reading, hasCard = 0) {
   tracked.set(wordKey(form,reading),[form,reading,hasCard]);
@@ -113,6 +113,65 @@ recordTracking(pending,{dictForm:'遅い',secondary:'おそい'});
 assert.ok(!match(phrase,'suggest') && match(phrase,'any') && phrase.words.sentence);
 assert.ok(match(single,'any') && single.words.target);
 assert.equal((await indexWords(pending,()=>true)).totals.target,1);
+
+// A small allowance for 7/10 with a long failure history. No change to
+// the red threshold, suspended/locked exclusions or the Tracked view.
+function seven(no,rate=7) {
+  const item=card('medium',[fast(1)]);
+  item.no=no;
+  item.info.rate=rate;
+  item.info.recent='1'.repeat(10-rate)+'2'.repeat(rate);
+  return item;
+}
+assert.ok(!match(seven(19),'suggest'));
+assert.ok(match(seven(20),'suggest'));
+assert.ok(!match(seven(50,8),'suggest'));
+const short=seven(30);
+short.info.recent='12222222';
+assert.ok(!match(short,'suggest'));
+const extra=Array.from({length:100},(_,i)=>seven(20+i));
+const pausedSeven=seven(40);
+pausedSeven.meta.suspended=true;
+assert.ok(!match(pausedSeven,'suggest'));
+const already=seven(40);
+already.meta.relations=linked.meta.relations;
+assert.ok(!match(already,'suggest'));
+const strict=Array.from({length:15},()=>card('hard',[fast(1)]));
+const limited=shortlist([...extra,...strict]);
+assert.equal(limited.length,25);
+assert.ok(strict.every(item=>limited.includes(item)));
+assert.ok(limited.filter(r=>r.info.level!=='hard').every(r=>r.no>=110));
+assert.equal(shortlist(extra.slice(0,8)).length,8);
+
+// The live picker can supply a missing sentence token on either kind
+// of card. Count standalone kanji in the picker without inventing links.
+for (const course of [false,true]) {
+  const item=card('hard',course ? [fast(1)] : []);
+  item.meta.course=course;
+  const saved=item.meta.relations;
+  const other=card('hard',[term(1)]);
+  const session={items:[item,other],fresh:[],tracked:new Map()};
+  const onCard={dictForm:'雨',secondary:'あめ',tracked:false};
+  const kanji={dictForm:'早',secondary:'そう',individual:true,tracked:true};
+  rememberPicker(session,item,[onCard,kanji]);
+  assert.equal(cardStatus(item,session.tracked).hits.size,1);
+  assert.ok(!matchesTracking(item,session.tracked,'suggest'));
+  assert.ok(!matchesTracking(other,session.tracked,'any'));
+  onCard.tracked=true;
+  rememberPicker(session,item,[onCard,kanji]);
+  rememberPicker(session,item,[onCard,kanji]);
+  assert.equal(cardStatus(item,session.tracked).hits.size,2);
+  assert.ok(matchesTracking(other,session.tracked,'any'));
+  const {result}=await indexWords(session,()=>true);
+  assert.equal(result.find(w=>w.form==='雨').links.length,2);
+  assert.equal(result.find(w=>w.form==='早').links.length,0);
+  assert.equal(item.meta.relations,saved);
+  // A subsequent live read can correct a stale tracked flag too.
+  onCard.tracked=kanji.tracked=false;
+  rememberPicker(session,item,[onCard,kanji]);
+  assert.equal(cardStatus(item,session.tracked).hits.size,0);
+  assert.ok(matchesTracking(other,session.tracked,'suggest'));
+}
 
 const mastered=card('easy',[term(1)]);
 mastered.meta.created=now-60*day;

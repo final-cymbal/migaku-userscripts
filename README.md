@@ -69,7 +69,9 @@ The snippet uses the existing AI tab. When you select Kanji it requests individu
 
 ## Card Badge
 
-Reveal the answer. The top-right badge shows lifetime passes and failures, counting retries and excluding the initial learning step. Hover or tap for the pass rate, interval, last miss and up to ten recent results, oldest first. The dot stays gray until five attempts. It then uses the most recent ten attempts, or all attempts if fewer.
+Open a card title in **Card stats** to see its badge on either side. With **MigakuPopupExtended** installed, Japanese custom and Academy cards also show **Kanji** and **Track** above the card text. You can check the target and sentence, confirm a word, then close the card to return to your filtered results.
+
+During Study, reveal the answer. The top-right badge shows lifetime passes and failures, counting retries and excluding the initial learning step. Hover or tap for the pass rate, interval, last miss and up to ten recent results, oldest first. The dot stays gray until five attempts. It then uses the most recent ten attempts, or all attempts if fewer.
 
 | Color | Recent pass rate |
 | --- | --- |
@@ -95,10 +97,12 @@ The dropdown beside the deck selector filters Japanese cards by word tracking. T
 | Filter | What it shows |
 | --- | --- |
 | All | Every card that matches your other filters, including cards without saved word links. |
-| To track | Active cards below 70% over their last 5–10 attempts with saved word links and no tracked match. For sentences, choose the word yourself. |
+| To track | Hard cards plus up to 10 cards with exactly 7 passes in the last 10 attempts and at least 20 lifetime misses. Only active cards with recognized words and no tracked match qualify. |
 | Tracked | Cards with at least one tracked target or sentence word. |
 
-A green check shows matching words and the number beside **Track** counts unique word and reading pairs. Open **Track** to check the live list, including individual kanji the card may not link separately.
+Choose **All → To track** to see the extra **7/10** suggestions. The ten with the most lifetime misses qualify after your other filters apply. **Hard** still means below 70%. For a sentence, choose the word yourself.
+
+A green check shows matching words. **Track** counts distinct word and reading pairs from saved links and dictionary tokens, including those on mined cards. **Track 0** means none matched. A plain **Track** means the count is unavailable. Opening the picker checks the live word list and updates the row for this session, including any separately tracked kanji.
 
 **Track a word from a difficult card** by selecting **Track** beside a Japanese custom or unlocked course card. This opens the same picker as in Study and works even without PopupExtended installed.
 
@@ -138,7 +142,7 @@ Select Japanese and open [Collection](https://study.migaku.com/collection/) → 
 
 Tap a word to see recent results and open its cards. For example, two green targets and one red sentence put a word in **Hard sentence**. Check what made that sentence hard before mining another example. A hard target wins if both roles are hard. The checker leaves grades, tracking and cards unchanged.
 
-The same red and green thresholds as the badge apply to the latest 5–10 graded attempts. **Target** and **Sentence** count distinct linked cards across all Japanese decks, including new and suspended cards. Suspended cards do not affect difficulty. A repeated word counts once per card, with target taking precedence. Sentence counts use Migaku’s saved non-target word links. Unlinked text or a kanji inside a compound does not count as a separate match. If Migaku marks a word as having a card but its links are missing, **Check sync** keeps it in Watch.
+The same red and green thresholds as the badge apply to the latest 5–10 graded attempts. **Target** and **Sentence** count distinct linked cards across all Japanese decks, including new and suspended cards. Suspended cards do not affect difficulty. A repeated word counts once per card, with target taking precedence. Sentence counts include Migaku’s saved non-target dictionary tokens and words verified by the picker. Unlinked text or a kanji inside a compound does not count as a separate match. If Migaku marks a word as having a card but its links are missing, **Check sync** keeps it in Watch.
 
 The checker builds its index locally when first opened, reusing the Card Stats snapshot. The regular card filters stay separate. Use **Refresh** after syncing or editing cards elsewhere.
 

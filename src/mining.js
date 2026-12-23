@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 const normalize = s => String(s).normalize('NFKC').toLowerCase();
 // Match Migaku's tracked count by dictionary form and reading, across parts of speech.
-const wordKey = (form,reading) => JSON.stringify([form,reading || '']);
+const wordKey = (form,reading) => JSON.stringify([String(form).trim().toLowerCase(),String(reading || '').trim()]);
 const buckets = ['missing','target','context','watch','stable'];
 const reasons = ['No card','Hard target','Hard sentence','Watch','Stable'];
 
@@ -16,11 +16,12 @@ function recovered(info) {
 // visible rows, a word filter or the full Tracked view. A target wins ties.
 const noHits=new Map();
 function cardWords(item,tracked) {
-  if (!tracked || !item.meta.relations) return;
+  const data=item.verified || item.meta.relations;
+  if (!tracked || !data) return;
   if (item.words) return item.words;
   let hits;
   let first, single, mixed=false, target=false, sentence=false;
-  for (const [form,reading,,isTarget] of JSON.parse(item.meta.relations)) {
+  for (const [form,reading,,isTarget] of JSON.parse(data)) {
     if (!form) continue;
     const key=wordKey(form,reading);
     first ??= key;
@@ -40,29 +41,86 @@ function cardWords(item,tracked) {
   return item.words={hits,target,sentence,single:!mixed && single || ''};
 }
 
+// The picker can verify extra words and standalone kanji that aren't
+// saved as links. Keep those live counts local to this Card Stats session.
+function rememberPicker(session,item,options) {
+  // Keep the original snapshot separate. Picker additions are display
+  // data and must never become inputs to a later tracking confirmation.
+  const links=JSON.parse(item.verified || item.meta.relations || '[]');
+  const original=links.length;
+  const keys=new Set(links.map(([term,reading])=>wordKey(term,reading)));
+  const live=new Map();
+  const kanji=new Set();
+  for (const word of options) {
+    const {dictForm,secondary,partOfSpeech,target,individual,tracked}=word;
+    const key=wordKey(dictForm,secondary);
+    if (typeof tracked!=='boolean') continue;
+    recordTracking(session,word);
+    if (tracked && individual) kanji.add(key);
+    if (tracked && (individual || !session.tracked)) live.set(key,!!target);
+    if (!individual && !keys.has(key)) {
+      links.push([dictForm,secondary,partOfSpeech,Number(!!target)]);
+      keys.add(key);
+    }
+  }
+  item.live=live;
+  item.kanji=kanji;
+  if (links.length!==original) {
+    item.verified=JSON.stringify(links);
+    item.words=null;
+    session.mining=session.indexing=null;
+  }
+}
+
+function cardStatus(item,tracked) {
+  const links=cardWords(item,tracked);
+  if (!item.live || (links && !item.live.size)) return links;
+  const hits=new Map([...(links?.hits || []),...item.live]);
+  return {hits,target:[...hits.values()].includes(true),sentence:[...hits.values()].includes(false)};
+}
+
+function borderline(item) {
+  return item.info.recent.length===10 && item.info.rate===7 && item.no>=20;
+}
+
+// Apply the small extra allowance after deck, search and review filters,
+// before the user's sort and pagination. Never displace a red card.
+function shortlist(items) {
+  const extra=items.filter(item=>item.info.level!=='hard');
+  if (extra.length<=10) return items;
+  extra.sort((a,b)=>b.no-a.no || b.last-a.last || a.id.localeCompare(b.id));
+  const keep=new Set(extra.slice(0,10));
+  return items.filter(item=>item.info.level==='hard' || keep.has(item));
+}
+
 function suggestsTrack(item,words) {
-  return !!words && !words.hits.size && item.info.level==='hard' &&
+  return !!words && !words.hits.size && (item.info.level==='hard' || borderline(item)) &&
     !item.meta.suspended && item.meta.available!==false;
 }
 
 function matchesTracking(item,tracked,filter) {
   if (!tracked) return true;
-  if (filter==='suggest') return suggestsTrack(item,cardWords(item,tracked));
-  if (filter==='any') return !!cardWords(item,tracked)?.hits.size;
+  if (filter==='suggest') return suggestsTrack(item,cardStatus(item,tracked));
+  if (filter==='any') return !!cardStatus(item,tracked)?.hits.size;
   return true;
 }
 
-// The picker verifies a save against the live word list. Invalidate matching
+// The picker checks the live word list on open and after a save. Invalidate matching
 // rows only, without re-reading the database or losing the current filters.
 function recordTracking(session,word) {
   const {dictForm,secondary}=word;
   const key=wordKey(dictForm,secondary);
-  if (!session.tracked || session.tracked.has(key)) return;
-  session.tracked.set(key,[dictForm,secondary]);
+  if (!session.tracked || session.tracked.has(key)===(word.tracked!==false)) return;
+  if (word.tracked===false) session.tracked.delete(key);
+  else session.tracked.set(key,[dictForm,secondary]);
   const encoded=JSON.stringify(dictForm);
   for (const list of [session.items,session.fresh]) {
     for (const item of list) {
-      if (item.words && item.meta.relations.includes(encoded)) item.words=null;
+      if (item.words && (item.verified || item.meta.relations).includes(encoded)) item.words=null;
+      if (word.tracked===false) {
+        item.live?.delete(key);
+        item.kanji?.delete(key);
+      }
     }
   }
   session.mining=session.indexing=null;
@@ -123,7 +181,7 @@ async function indexWords(session, isCurrent, now=Date.now()) {
   for (const list of [session.items,session.fresh]) {
     if (!words.size) break;
     for (const item of list) {
-      if (!item.meta.relations) continue;
+      if (!item.meta.relations && !item.verified) continue;
       const linked=cardWords(item,session.tracked);
       if (!linked) continue;
       for (const [key,target] of linked.hits) {
