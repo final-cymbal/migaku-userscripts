@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
 const source = readFileSync(new URL('../tools/tracking.js',import.meta.url),'utf8');
-const {add,resolve} = runInNewContext(source+'\ntrackingWords()', {setTimeout,clearTimeout});
+const {add,resolve,untrackSaved} = runInNewContext(source+'\ntrackingWords()', {setTimeout,clearTimeout});
 const raw = add('生','なま','');
 const life = add('生','せい','noun');
 const step = add('歩','ほ','noun',{individual:true});
@@ -51,4 +51,24 @@ assert.equal(await count(),2);
 assert.ok((await apply([life,step])).ok);
 assert.equal(await count(),0);
 assert.equal(syncs,4);
-console.log('Tracking checks passed for exact readings, kanji, stale cards, partial saves and retries.');
+// The Tracked view can remove an exact WordList entry without a card or parser.
+const chosen={dictForm:'生',secondary:'なま',partOfSpeech:''};
+tracked.add('なま');
+tracked.add('せい');
+const before=writes.length;
+assert.ok((await untrackSaved(api,chosen,()=>false)).error);
+for (const records of [[],[life],[{...chosen,tracked:true,language:'zh'}],
+    [{...chosen,tracked:true},{...chosen,tracked:false}]]) {
+  const mock={...api,WordListMgr_getMany:()=>records};
+  await assert.rejects(untrackSaved(mock,chosen,valid));
+}
+assert.equal(writes.length,before);
+const rejected=await untrackSaved({...api,WordListMgr_setTracked:()=>true},chosen,valid);
+assert.ok(rejected.error && !rejected.ok);
+const local=await untrackSaved({...api,Syncer_pushSync:()=>false},chosen,valid);
+assert.ok(local.ok && local.syncPending);
+assert.deepEqual(writes.at(-1),['なま','noun',false]);
+assert.deepEqual([...tracked],['せい']);
+assert.ok((await untrackSaved(api,chosen,valid)).ok);
+assert.equal(writes.length,before+1);
+console.log('Tracking checks passed for exact readings, kanji, stale cards, partial saves, untracking and retries.');

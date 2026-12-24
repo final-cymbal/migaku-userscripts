@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Card Badge
 // @namespace    local.migaku.card-badge
-// @version      1.9.2
+// @version      1.10.0
 // @description  See review history, find leeches and prioritize tracked words for mining in Collection.
 // @icon         https://study.migaku.com/favicon.ico
 // @license      GPL-3.0
@@ -133,6 +133,7 @@
         const list = columns('WordList');
         if (['dictform','secondary','language','tracked','del'].every(k=>list.has(k))) {
           tracked = db.exec(`SELECT dictForm,secondary,${list.has('hascard') ? 'MAX(hasCard)' : '0'}
+            ${list.has('partofspeech') ? ', CASE WHEN MIN(partOfSpeech)=MAX(partOfSpeech) THEN MIN(partOfSpeech) END' : ''}
             FROM WordList WHERE tracked=1 AND language='ja' AND del=0 GROUP BY dictForm,secondary`)[0]?.values || [];
         }
       }
@@ -491,6 +492,22 @@
 
   // @include tools/tracking.js
 
+  async function removeTrackedWord(channel) {
+    const reply=data=>channel.dispatchEvent(new CustomEvent('mpkt-words',{detail:JSON.stringify(data)}));
+    try {
+      const {word,path}=JSON.parse(channel.dataset.selection);
+      const app=document.getElementById('app')?.__vue_app__;
+      const valid=()=>!channel.dataset.cancel && app && document.getElementById('app')?.__vue_app__===app &&
+        location.pathname===path && /^\/collection(?:\/(?:deck|course)\/[^/]+)?\/?$/.test(path) &&
+        !!document.querySelector('.MIGAKU-SRS[data-mgk-lang-selected="ja"]');
+      const url=valid() && await studyModule();
+      if (!url || !valid()) return reply({error:'Open Japanese Collection and refresh.'});
+      const {default:api}=await import(url);
+      const result=await trackingWords().untrackSaved(api,word,valid);
+      reply(result.flags ? {error:'Still tracked in Migaku. Try again.'} : result);
+    } catch { reply({error:'Could not verify tracking. Sync Migaku and refresh.'}); }
+  }
+
   async function collectionTitles(channel) {
     const send = rows => channel.dispatchEvent(new CustomEvent('mgk-titles', {detail:JSON.stringify(rows)}));
     try {
@@ -632,7 +649,7 @@
       td .open-card{font-size:16px;font-weight:600;display:block}
       .open-card{color:#c6c2ff;text-align:left;border:0;padding:3px 0;background:none;white-space:normal;overflow-wrap:anywhere;width:100%}
       .open-card:hover:not(:disabled){color:white;background:none;text-decoration:underline}
-      #notice{color:#ffcb84}
+      #notice{color:#ffcb84;overflow-wrap:anywhere}
       small{display:block;margin-top:3px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
       tbody tr:hover{background:#22244a}
       .yes,.easy{color:#60e1c0}.no,.hard{color:#ff879d}.medium{color:#ffbf65}.neutral{color:#b9bfd7}
@@ -691,7 +708,13 @@
       .metric{font-size:16px}
       .chevron{color:#c2b9ff;font-size:21px}
       [aria-expanded=true]>.chevron{transform:rotate(90deg)}
-      .untrack-tip{padding:9px 5px;color:#99ebd9}
+      .word-action{display:flex;align-items:center;gap:8px;padding:7px 0}
+      .word-action p{flex:1}
+      .word-action button,#remove-word button{min-height:40px}
+      .word-action button,#confirm-remove{color:#ffc0cc;background:#42263e;border-color:#824365}
+      #remove-word{width:min(380px,92vw);height:fit-content;max-height:85dvh;padding:18px;gap:12px;overflow-wrap:anywhere}
+      #remove-word .row{justify-content:flex-end;gap:12px}
+      #remove-word [role=status]{color:#ffb6c4}
       .links{background:#12132e;padding:0 22px}
       .evidence{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;font-size:14px;
         border:none;border-bottom:1px solid #303152;border-radius:0;color:#d0ccff;background:none;padding:7px;text-align:left}
@@ -833,10 +856,10 @@
           <button data-group="stable"><b class="stable">–</b>Stable</button>
         </div>
         <div class="mining-info">
-          <div class="word-actions"><button id="untrack" data-group="untrack" title="Review suggestions only. No words are untracked.">Untrack? <b>–</b></button>
+          <div class="word-actions"><button id="untrack" data-group="untrack" title="Show suggestions. Expand a word to untrack it.">Untrack? <b>–</b></button>
             <button id="reinforced" data-group="reinforced" title="Additional custom targets in the past 14 days">✓ Reinforced <b>–</b></button></div>
           <details id="rules"><summary><span>How it works</span></summary><div>
-          <p>Untrack? suggests words for you to review. Every active target passed at least 9 of its last 10 attempts including the latest 3. No hard sentences or recent reinforcement. Only you can change tracking.</p>
+          <p>Tap a word, choose Untrack and confirm the reading. Untrack? suggests words across all Japanese decks. Every active target passed at least 9/10 including the last 3, with no hard sentences or recent reinforcement.</p>
           <p>To mine starts with missing cards, then hard targets, then hard sentences. Recent misses raise priority within a group. More active examples lower it. Check the sentence before adding a card, especially if the targets are green.</p>
           <p>Reinforced means you added a custom target in the last 14 days for a word already linked to another active card. It stays out of To mine for 14 days unless the new card turns red. The five group counts still include it.</p>
           <p>Hard means below 70% over the latest 5–10 grades. A hard sentence takes priority over green targets.</p>
@@ -860,6 +883,12 @@
         <p id="empty" role="status"></p>
       </div>
       <footer><span id="count" aria-live="polite"></span><button id="prev">Previous</button><button id="next">Next</button></footer>
+    </dialog>
+    <dialog id="remove-word" aria-labelledby="remove-title" aria-describedby="remove-help">
+      <h2 id="remove-title"></h2>
+      <p id="remove-help">Your cards and review history will stay in Migaku.</p>
+      <p role="status" hidden></p>
+      <div class="row"><button id="cancel-remove" autofocus>Cancel</button><button id="confirm-remove">Untrack</button></div>
     </dialog>`;
   const find = sel => panel.querySelector(sel);
   const dialog = find('dialog');
@@ -980,11 +1009,69 @@
     const days=Math.max(0,Math.floor((Date.now()-word.added)/dayMs));
     return days ? days+'d ago' : 'Today';
   }
+  const removal=find('#remove-word');
+  const confirmRemove=find('#confirm-remove'), cancelRemove=find('#cancel-remove');
+  let saving;
+  function cancelRemoval() {
+    saving?.abort();
+    saving=null;
+    confirmRemove.onclick=null;
+    removal.close();
+  }
+  cancelRemove.onclick=cancelRemoval;
+  removal.onkeydown=e=>e.stopPropagation();
+  removal.oncancel=e=>{e.preventDefault(); if (!saving) cancelRemoval();};
+  function confirmUntrack(session,w) {
+    const key=wordKey(w.form,w.reading);
+    const valid=()=>active===session && checking && dialog.open && session.lang==='ja' &&
+      selectedLanguage()==='ja' && location.pathname===session.path && session.tracked.has(key);
+    if (!valid() || removal.open) return;
+    const [dictForm,secondary,,partOfSpeech]=session.tracked.get(key);
+    const label=dictForm+(secondary && secondary!==dictForm ? ' ('+secondary+')' : '');
+    const status=removal.querySelector('[role=status]');
+    status.hidden=true;
+    find('#remove-title').textContent='Untrack '+label+'?';
+    confirmRemove.disabled=cancelRemove.disabled=false;
+    confirmRemove.textContent='Untrack';
+    confirmRemove.onclick=async e=>{
+      if (!e.isTrusted || saving || !removal.open || !valid()) return;
+      const request=saving=new AbortController();
+      confirmRemove.disabled=cancelRemove.disabled=true;
+      confirmRemove.textContent='Saving…';
+      status.hidden=true;
+      const word={dictForm,secondary:secondary ?? '',partOfSpeech:partOfSpeech || ''};
+      const result=await wordRequest(removeTrackedWord,{path:session.path,word},request.signal);
+      if (request!==saving) return;
+      saving=null;
+      if (!valid()) return cancelRemoval();
+      if (!result?.ok) {
+        status.textContent=result?.error || 'Could not verify tracking in Migaku.';
+        status.hidden=false;
+        confirmRemove.textContent='Retry';
+        confirmRemove.disabled=cancelRemove.disabled=false;
+        return;
+      }
+      cancelRemoval();
+      const list=find('.list'), top=list.scrollTop;
+      recordTracking(session,{...word,tracked:false});
+      renderWords();
+      list.scrollTop=top;
+      notice('Untracked '+label+(result.syncPending ? ' on this device. Sync pending.' : '.'));
+    };
+    removal.showModal();
+  }
+
   function showLinks(container,word,session) {
     const links = word.links.slice().sort((a,b)=>(b===word.reinforced)-(a===word.reinforced) || b.hard-a.hard || b.target-a.target ||
       (a.item.ratio ?? 2)-(b.item.ratio ?? 2));
-    if (word.untrack) container.append(wordElement('p','untrack-tip',
-      '9/10 or better on every active target, last 3 passed. No hard sentences. Still easy in context? Consider untracking.'));
+    const actions=wordElement('div','word-action','');
+    const remove=wordElement('button','','Untrack');
+    remove.setAttribute('aria-haspopup','dialog');
+    remove.onclick=e=>{if (e.isTrusted) confirmUntrack(session,word);};
+    actions.append(wordElement('p','',word.untrack ? 'All active targets ≥9/10, last 3 passed. No hard sentences.' :
+      links.length ? 'Linked cards' : 'No linked cards in this snapshot.'),remove);
+    container.append(actions);
+    if (!links.length) return;
     let n=0;
     const more=wordElement('button','more','Show more cards');
     const append=()=>{
@@ -1011,7 +1098,7 @@
 
   function wordRow(w,session) {
     const row=wordElement('div','word','');
-    const toggle=wordElement(w.links.length?'button':'div','word-grid','');
+    const toggle=wordElement('button','word-grid','');
     const text=wordElement('span','term',w.form);
     if (w.reading && w.form!==w.reading) text.append(wordElement('span','reading',w.reading));
     const reason=wordElement('small',buckets[w.priority],w.untrack?'Stable · Untrack?':w.reason);
@@ -1025,20 +1112,18 @@
     };
     toggle.append(text,metric(w.targets,w.red),metric(w.links.length-w.targets,w.contextRed));
     row.append(toggle);
-    if (w.links.length) {
-      const evidence=wordElement('div','links','');
-      evidence.hidden=true;
-      toggle.title='Show linked cards and recent passes';
-      toggle.setAttribute('aria-expanded','false');
-      toggle.append(wordElement('span','chevron','›'));
-      toggle.onclick=()=>{
-        if (evidence.hidden) showLinks(evidence,w,session);
-        else evidence.replaceChildren();
-        evidence.hidden=!evidence.hidden;
-        toggle.setAttribute('aria-expanded',String(!evidence.hidden));
-      };
-      row.append(evidence);
-    }
+    const evidence=wordElement('div','links','');
+    evidence.hidden=true;
+    toggle.title='Show linked cards and Untrack';
+    toggle.setAttribute('aria-expanded','false');
+    toggle.append(wordElement('span','chevron','›'));
+    toggle.onclick=()=>{
+      if (evidence.hidden) showLinks(evidence,w,session);
+      else evidence.replaceChildren();
+      evidence.hidden=!evidence.hidden;
+      toggle.setAttribute('aria-expanded',String(!evidence.hidden));
+    };
+    row.append(evidence);
     return row;
   }
 
@@ -1246,6 +1331,9 @@
   }
   function setMode(next) {
     mode=next;
+    // A recovered card is never a To track candidate.
+    wordFilter.querySelector('[value="suggest"]').disabled=mode==='recovered';
+    if (mode==='recovered' && wordFilter.value==='suggest') wordFilter.value='';
     for (const btn of panel.querySelectorAll('[data-mode]')) btn.setAttribute('aria-pressed',String(mode===btn.dataset.mode));
     find('#fails').min=isLeechMode()?'1':'0';
   }
@@ -1575,6 +1663,7 @@
     return true;
   }
   function closeFinder() {
+    if (removal.open) cancelRemoval();
     tracking?.dialog.close();
     if (deckSheet.open) deckSheet.close();
     deckBox.disabled=true;

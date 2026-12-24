@@ -112,19 +112,36 @@ function recordTracking(session,word) {
   const {dictForm,secondary}=word;
   const key=wordKey(dictForm,secondary);
   if (!session.tracked || session.tracked.has(key)===(word.tracked!==false)) return;
-  if (word.tracked===false) session.tracked.delete(key);
-  else session.tracked.set(key,[dictForm,secondary]);
-  const encoded=JSON.stringify(dictForm);
+  const remove=word.tracked===false;
+  if (remove) session.tracked.delete(key);
+  else session.tracked.set(key,[dictForm,secondary,0,word.partOfSpeech]);
+  const encoded=JSON.stringify(dictForm).toLowerCase();
   for (const list of [session.items,session.fresh]) {
     for (const item of list) {
-      if (item.words && (item.verified || item.meta.relations).includes(encoded)) item.words=null;
-      if (word.tracked===false) {
+      if (remove) {
+        if (item.words?.hits.has(key)) item.words=null;
         item.live?.delete(key);
         item.kanji?.delete(key);
+      } else if (item.words && (item.verified || item.meta.relations).toLowerCase().includes(encoded)) {
+        item.words=null;
       }
     }
   }
-  session.mining=session.indexing=null;
+  session.indexing=null;
+  // Removing one word cannot affect the evidence or rank of any other word.
+  if (remove && session.mining) {
+    const {result,totals}=session.mining;
+    const i=result.findIndex(w=>wordKey(w.form,w.reading)===key);
+    if (i>=0) countWord(totals,result.splice(i,1)[0],-1);
+  } else session.mining=null;
+}
+
+function countWord(totals,w,delta) {
+  totals.all+=delta;
+  if (w.mine) totals.mine+=delta;
+  if (w.reinforced) totals.reinforced+=delta;
+  if (w.untrack) totals.untrack+=delta;
+  totals[buckets[w.priority]]+=delta;
 }
 
 // Use the newest active custom target. An incidental sentence hit or first
@@ -202,13 +219,10 @@ async function indexWords(session, isCurrent, now=Date.now()) {
     }
   }
   const result = Array.from(words.values());
-  const totals = {all:result.length,mine:0,missing:0,target:0,context:0,watch:0,stable:0,reinforced:0,untrack:0};
+  const totals = {all:0,mine:0,missing:0,target:0,context:0,watch:0,stable:0,reinforced:0,untrack:0};
   for (const w of result) {
     rankWord(w,now);
-    if (w.mine) totals.mine++;
-    if (w.reinforced) totals.reinforced++;
-    if (w.untrack) totals.untrack++;
-    totals[buckets[w.priority]]++;
+    countWord(totals,w,1);
   }
   result.sort((a,b)=>a.priority-b.priority || b.score-a.score || a.support-b.support ||
     b.red-a.red || b.contextRed-a.contextRed || a.form.localeCompare(b.form));

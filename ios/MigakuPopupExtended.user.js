@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.8.5
+// @version      0.8.6
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.meta.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
@@ -22,7 +22,7 @@
 
 // Original MigakuPopupExtended 0.1.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Upstream project: https://github.com/SebastianGuadalupe/MigakuPopupExtended
-// Modified by final-cymbal on 2026-12-23. This fork adds Academy notes, review
+// Modified by final-cymbal on 2026-12-24. This fork adds Academy notes, review
 // shortcuts, word tracking, word previews and fallback handling.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
@@ -1776,7 +1776,9 @@
       for (const record of records) {
         if (!record || typeof record.dictForm!=='string' || typeof record.secondary!=='string' ||
             (record.language && record.language!=='ja') || typeof record.tracked!=='boolean') continue;
-        byKey.set(identity(record),record);
+        const key=identity(record);
+        if (byKey.has(key) && byKey.get(key).tracked!==record.tracked) throw new Error('Conflicting tracking flags');
+        byKey.set(key,record);
       }
       for (const w of list) {
         const key=identity(w);
@@ -1805,6 +1807,16 @@
       if (new Set(matches).size!==matches.length || matches.some((w,i)=>!w ||
           w.dictForm!==entries[i].dictForm || w.partOfSpeech!==entries[i].partOfSpeech ||
           !!w.individual!==!!entries[i].individual)) return changed;
+      return save(api,matches,tracked,valid,paint,changed);
+    }
+    // Tracked rows come from WordList itself and may have no card or Japanese tokens.
+    // Keep the saved spelling and reading, and require a matching live entry.
+    async function untrackSaved(api,word,valid) {
+      const changed={error:'Reopen Tracked and refresh your word list.'};
+      if (!valid() || !clean(word?.dictForm) || typeof word.secondary!=='string') return changed;
+      return save(api,[entry(word)],false,valid,()=>{},changed);
+    }
+    async function save(api,matches,tracked,valid,paint,changed) {
       const current=await readFlags(api,matches);
       if (!valid()) return changed;
       const edits=matches.filter(w=>w.tracked!==tracked);
@@ -1814,7 +1826,7 @@
         try {
           // A rendered Study token can omit the saved word's part of speech.
           const data=entry(word);
-          if (!tracked && !data.partOfSpeech) data.partOfSpeech=clean(current.get(identity(word)).partOfSpeech);
+          if (!tracked) data.partOfSpeech=clean(current.get(identity(word)).partOfSpeech) || clean(data.partOfSpeech);
           const saved=await api.WordListMgr_setTracked({...data,language:'ja',tracked});
           if (saved===false || saved?.isSuccess===false) break;
         } catch { break; } // Read back any completed changes, including partial saves.
@@ -1840,7 +1852,7 @@
         : 'Some entries are still tracked. Tap Done to retry or tap them to keep them.'};
       return {ok:true,syncPending};
     }
-    return {words,add,parse,individuals,resolve};
+    return {words,add,parse,individuals,resolve,untrackSaved};
   }
 
   // Card Details uses a route for mined cards and a Collection overlay for

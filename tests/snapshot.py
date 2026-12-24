@@ -25,6 +25,8 @@ async function read(bytes, collection=true) {
 }
 (async()=>{
   const db = fs.readFileSync(process.argv[1]);
+  const pos = await read(fs.readFileSync(process.argv[2]));
+  assert.deepEqual(pos.tracked,[['猫','ねこ',0,'noun'],['雨','あめ',0,null]]);
   const legacy = Buffer.from(db);
   legacy.writeUInt32BE(0,28); // Some SQLite writers omit the page count.
   const result = await read(db);
@@ -77,5 +79,13 @@ with tempfile.TemporaryDirectory() as folder:
         CREATE TABLE extra(data BLOB);
         INSERT INTO extra VALUES(randomblob(131072));
     """)
+    with_pos = Path(folder) / 'wordlist.sqlite'
+    with sqlite3.connect(with_pos) as enriched:
+        db.backup(enriched)
+        enriched.executescript("""
+            ALTER TABLE WordList ADD COLUMN partOfSpeech TEXT DEFAULT 'noun';
+            INSERT INTO WordList VALUES ('雨','あめ','ja',0,1,'other');
+        """)
+    enriched.close()
     db.close()
-    subprocess.run(['node', '-e', test, str(file)], cwd=root, check=True)
+    subprocess.run(['node', '-e', test, str(file), str(with_pos)], cwd=root, check=True)

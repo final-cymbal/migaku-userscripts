@@ -191,4 +191,28 @@ assert.ok(!(await rain([card('easy',[term()])])).untrack);
 const justAdded=newCard(3);
 justAdded.info=mastered.info;
 assert.ok(!(await rain([mastered,justAdded])).untrack);
-console.log('Mining, recovery, tracking filters and suggestions passed.');
+// An incremental removal should agree with a full rebuild on both deck types.
+for (const course of [true,false]) {
+  const same=card('easy',[green(1),other()]);
+  same.meta.course=course;
+  same.info=mastered.info;
+  const data={tracked:new Map(tracked),items:[same,card('hard',[fast(1),late()])],fresh:[]};
+  data.mining=await indexWords(data,()=>true,now);
+  assert.equal(data.mining.totals.untrack,1);
+  const original=data.mining;
+  for (const [dictForm,secondary] of [['上手','じょうず'],['遅い','おそい'],['早い','はやい'],['新しい','あたらしい']]) {
+    const removal={dictForm,secondary,tracked:false};
+    recordTracking(data,removal);
+    recordTracking(data,removal);
+    assert.equal(data.mining,original);
+    const rebuilt=await indexWords({...data,items:data.items.map(({meta,info})=>({meta,info}))},()=>true,now);
+    assert.deepEqual(original.totals,rebuilt.totals);
+    const names=list=>list.result.map(w=>wordKey(w.form,w.reading));
+    assert.deepEqual(names(original),names(rebuilt));
+  }
+  assert.equal(original.totals.untrack,0);
+  assert.equal(cardStatus(same,data.tracked).hits.size,1);
+  assert.ok(cardStatus(same,data.tracked).hits.has(wordKey('上手','かみて')));
+  assert.ok(!cardStatus(same,data.tracked).target);
+}
+console.log('Mining, recovery, tracking filters, removals and suggestions passed.');
