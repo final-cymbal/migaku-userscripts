@@ -4,32 +4,104 @@
 function useDueForecast(stats, refresh) {
   const key = "migaku-due-pace";
   const mode = vue.ref("started");
+  const custom = vue.ref(null);
   try {
     const saved = localStorage.getItem(key);
-    if (["added", "none"].includes(saved)) mode.value = saved;
+    if (["started28", "none"].includes(saved)) mode.value = saved;
+    const target = Number(localStorage.getItem(key + "-custom"));
+    if (Number.isSafeInteger(target) && target > 0) {
+      custom.value = target;
+      if (saved === "custom") mode.value = saved;
+    }
   } catch {}
-  const estimate = vue.computed(() => projectDue(stats.value?.forecast, mode.value));
+  const daily = vue.computed(() => {
+    if (mode.value === "none") return 0;
+    if (mode.value === "custom") return custom.value;
+    return stats.value?.forecast?.[mode.value] ?? 0;
+  });
+  const estimate = vue.computed(() => projectDue(stats.value?.forecast, daily.value));
+  const pace = value => value > 0 && value < 0.1 ? "<0.1"
+    : value.toLocaleString(undefined, { maximumFractionDigits: 1 });
   let dialog;
   const close = () => dialog?.close();
   vue.onBeforeUnmount(close);
   vue.watch(stats, close);
-  function openSettings() {
-    const saved = stats.value?.forecast?.settings;
-    if (!saved || dialog) return;
+  function makeDialog(title, fields) {
     const box = dialog = document.createElement("dialog");
     box.className = "MCS__decks MCS__retention";
     box.dataset.theme = document.documentElement.dataset.mgkTheme || "dark";
-    box.setAttribute("aria-label", "FSRS forecast");
+    box.setAttribute("aria-label", title);
     box.innerHTML = `<form>
-      <header><strong>FSRS forecast</strong></header>
+      <header><strong>${title}</strong></header>
+      ${fields}
+      <p role="alert" hidden>Couldn’t save on this device. Check site storage.</p>
+      <footer><button type="button">Cancel</button><button>Apply</button></footer>
+    </form>`;
+    box.querySelector("button").onclick = close;
+    box.onkeydown = e => e.stopPropagation();
+    box.onclose = () => { box.remove(); dialog = null; };
+    document.body.append(box);
+    return box;
+  }
+
+  function openPace() {
+    const model = stats.value?.forecast;
+    if (!model || dialog) return;
+    const box = makeDialog("New cards per day", `
+      <p>Each card counts on its first review. Averages include days off and exclude today.</p>
+      <label><input type="radio" name="pace" value="started">Last 14 days <b></b></label>
+      <label><input type="radio" name="pace" value="started28">Last 28 days <b></b></label>
+      <label><input type="radio" name="pace" value="none">No new cards</label>
+      <div class="MCS__custom">
+        <label><input type="radio" name="pace" value="custom">Custom</label>
+        <input aria-label="Custom new cards per day" name="daily" type="number" inputmode="numeric" min="0" step="1" placeholder="Cards/day">
+      </div>
+      <p>Only affects this forecast.</p>`);
+    const form = box.querySelector("form");
+    const {pace: choice, daily: input} = form.elements;
+    for (const radio of choice) {
+      const rate = radio.parentElement.querySelector("b");
+      if (rate) rate.textContent = model[radio.value] == null ? "Unavailable" : pace(model[radio.value]) + "/day";
+      radio.disabled = !!rate && model[radio.value] == null;
+    }
+    choice.value = mode.value;
+    input.value = custom.value ?? "";
+    input.onfocus = input.oninput = () => { choice.value = "custom"; };
+    form.onchange = event => {
+      if (event.target.name === "pace" && choice.value !== "custom") input.value = custom.value ?? "";
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (model !== stats.value?.forecast || !choice.value) return close();
+      let next = choice.value;
+      const value = input.valueAsNumber;
+      if (next === "custom") {
+        if (!Number.isSafeInteger(value)) return input.focus();
+        if (!value) next = "none";
+      }
+      try {
+        if (next === "custom") localStorage.setItem(key + "-custom", value);
+        localStorage.setItem(key, next);
+      } catch {
+        box.querySelector("[role=alert]").hidden = false;
+        return;
+      }
+      if (next === "custom") custom.value = value;
+      mode.value = next;
+      close();
+    };
+    box.showModal();
+  }
+
+  function openSettings() {
+    const saved = stats.value?.forecast?.settings;
+    if (!saved || dialog) return;
+    const box = makeDialog("FSRS forecast", `
       <p class="MCS__detected"></p>
       <label>Target (%)<input name="targetPct" type="number" inputmode="decimal" min="50" max="99.9" step="0.1"></label>
       <label>Previous target (%)<input name="previous" type="number" inputmode="decimal" min="50" max="99.9" step="0.1" placeholder="Optional"></label>
       <label hidden>Days since switch<input name="days" type="number" inputmode="numeric" min="0" max="42" value="0"></label>
-      <p>Recent reviews count more. Changes here only affect this forecast. Your study settings stay the same.</p>
-      <p role="alert" hidden>Couldn’t save on this device. Check site storage.</p>
-      <footer><button type="button">Cancel</button><button>Apply</button></footer>
-    </form>`;
+      <p>Recent reviews count more. Changes here only affect this forecast. Your study settings stay the same.</p>`);
     const form = box.querySelector("form");
     const {targetPct, previous, days} = form.elements;
     box.querySelector(".MCS__detected").textContent = saved.detected
@@ -56,7 +128,6 @@ function useDueForecast(stats, refresh) {
     };
     targetPct.oninput = previous.oninput = update;
     update();
-    box.querySelector("button").onclick = close;
     form.onsubmit = event => {
       event.preventDefault();
       if (saved !== stats.value?.forecast?.settings) return close();
@@ -73,9 +144,6 @@ function useDueForecast(stats, refresh) {
       close();
       refresh();
     };
-    box.onkeydown = e => e.stopPropagation();
-    box.onclose = () => { box.remove(); dialog = null; };
-    document.body.append(box);
     box.showModal();
   }
 
@@ -88,10 +156,11 @@ function useDueForecast(stats, refresh) {
     const scheduled = `${data.counts[day] || 0} scheduled`;
     if (!model) return h("div", { class: "MCS__forecast" },
       `In 7 days · ${scheduled} · Forecast needs more history`);
-    const warning = model[mode.value] > 0 && (model.sparseStarts
+    const warning = daily.value > 0 && (model.sparseStarts
       ? "Limited history · some new-card repeats may be missing"
       : model.usedOlder ? "New-card repeats estimated from earlier starts" : "");
-    const pace = value => value.toLocaleString(undefined, { maximumFractionDigits: 1 });
+    const period = mode.value === "started" ? " · 14d" : mode.value === "started28" ? " · 28d" : "";
+    const label = mode.value === "none" ? "No new cards" : `${pace(daily.value)} new/day${period}`;
     return h("div", { class: "MCS__forecast" }, [
       h("div", { class: "MCS__outlook", title: data.labels[day] }, [
         "In 7 days ",
@@ -105,19 +174,10 @@ function useDueForecast(stats, refresh) {
           class: "MCS__target", type: "button", "aria-haspopup": "dialog",
           title: "FSRS target for the forecast", onClick: openSettings
         }, model.settings.target ? `FSRS ${model.settings.target}%` : "Set FSRS"),
-        h("select", {
-          "aria-label": "New cards per day for the forecast",
-          title: "Use daily averages from the last 14 complete days or pause new cards",
-          value: mode.value,
-          onChange(event) {
-            mode.value = event.target.value;
-            saveSetting(key, mode.value);
-          }
-        }, [
-          h("option", { value: "started" }, `${pace(model.started)} started/day`),
-          h("option", { value: "added" }, `${pace(model.added)} added/day`),
-          h("option", { value: "none" }, "No new cards")
-        ])
+        h("button", {
+          class: "MCS__target", type: "button", "aria-haspopup": "dialog",
+          title: "First reviews per day for the forecast", onClick: openPace
+        }, label)
       ]),
       warning ? h("small", { style: { width: "100%" } }, warning) : null
     ]);

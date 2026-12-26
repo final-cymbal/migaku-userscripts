@@ -11,18 +11,13 @@ const gaps = [1, 3, 7, 19, Infinity];
 const gapGroup = days => gaps.findIndex(limit => days <= limit);
 const series = () => Array(forecastDaysAhead + 1).fill(0);
 
-function readForecast(db, language, deckId, date, today) {
+function readForecast(db, language, deckId, today) {
   const all = deckId === APP_SETTINGS.DEFAULT_DECK_ID;
   const filter = `JOIN deck d ON d.id = c.deckId
     WHERE d.lang = ? AND d.del = 0 AND c.del = 0 AND c.seedDel = 0 AND c.suspended = 0
     ${all ? '' : 'AND c.deckId = ?'}`;
   const query = (sql, ...args) =>
     db.exec(sql, [language, ...(all ? [] : [deckId]), ...args])[0]?.values || [];
-  const boundary = offset => {
-    const d = new Date(date);
-    d.setDate(d.getDate() + offset);
-    return d.setHours(STUDY_ROLLOVER_HOUR, 0, 0, 0);
-  };
   try {
     const days = query(`SELECT CAST(r.cardId AS TEXT), r.day, MIN(r.type), COUNT(*),
         MAX(CASE WHEN c.interval > 0 THEN c.balancedDue END)
@@ -30,10 +25,6 @@ function readForecast(db, language, deckId, date, today) {
       AND r.del = 0 AND r.type IN (0,1,2) AND r.day BETWEEN ? AND ?
       GROUP BY r.cardId, r.day ORDER BY r.cardId, r.day`,
       today - sampleDays - forecastDaysAhead - gaps.at(-2), today);
-    // Count created cards separately from actual starts (including Academy).
-    const [[added]] = query(`SELECT COUNT(*) FROM card c ${filter}
-      AND (c.lessonId IS NULL OR c.lessonId = '') AND c.created >= ? AND c.created < ?`,
-      boundary(-paceDays), boundary(0));
     const scheduled = gaps.map(series);
     for (const [due, interval, count] of query(`SELECT c.balancedDue, c.interval, COUNT(*)
       FROM card c ${filter} AND c.interval > 0 AND c.balancedDue > 0 AND c.balancedDue <= ?
@@ -54,7 +45,7 @@ function readForecast(db, language, deckId, date, today) {
       WHERE r.del = 0 AND r.type IN (0,1,2) AND r.day BETWEEN s.firstDay AND s.firstDay + ?
       GROUP BY 1 ORDER BY 1`,
       today - 180, today - sampleDays - forecastDaysAhead - 1, forecastDaysAhead);
-    return fitForecast(days, today, added, scheduled, olderStarts, forecastSettings(language, today));
+    return fitForecast(days, today, scheduled, olderStarts, forecastSettings(language, today));
   } catch (error) {
     logger.warn("Cards Due forecast unavailable", error);
     return null; // Never hide the original scheduled chart on a schema change.
@@ -69,14 +60,14 @@ const recency = Array.from({length: sampleDays + forecastDaysAhead + 1},
 // Measure the chance of seeing the same card on each subsequent day, not
 // merely its next interval. Only originally scheduled cards and new starts
 // seed a forecast. A predicted return must never seed another return.
-function fitForecast(days, today, added, scheduled, olderStarts, settings = {}) {
+function fitForecast(days, today, scheduled, olderStarts, settings = {}) {
   const cohort = () => ({
     recent: 0, weighted: 0, samples: series(), seen: series(), cards: series(), reviews: series(),
     first: series(), earlier: series(), old: series(), decisions: 0, next: series(), nextWeight: 0
   });
   const groups = gaps.map(() => [cohort(), cohort()]);
   const fresh = cohort();
-  let startedToday = 0, oldest = 0;
+  let startedToday = 0, starts28 = 0, oldest = 0;
   for (let i = 0; i < days.length; i++) {
     const [id, day, type, , booked] = days[i];
     const age = today - day;
@@ -85,6 +76,7 @@ function fitForecast(days, today, added, scheduled, olderStarts, settings = {}) 
       continue;
     }
     if (age < 0 || age > sampleDays + forecastDaysAhead) continue;
+    if (type === 0 && age <= 28) starts28++;
     oldest = Math.max(oldest, age);
     const prev = days[i - 1];
     const gap = prev && prev[0] === id ? day - prev[1] : Infinity;
@@ -190,7 +182,7 @@ function fitForecast(days, today, added, scheduled, olderStarts, settings = {}) 
     }
   }
   let usedOlder = false;
-  if (olderStarts && (added || fresh.recent) && fresh.samples.slice(1, n + 1).some(v => v < minimumStarts)) {
+  if (olderStarts && fresh.samples.slice(1, n + 1).some(v => v < minimumStarts)) {
     const older = olderStarts();
     const starts = older[0]?.[1] || 0; // At lag zero every introduction is present.
     if (starts) {
@@ -207,16 +199,15 @@ function fitForecast(days, today, added, scheduled, olderStarts, settings = {}) 
   }
   const sparseStarts = fresh.samples.slice(1, n + 1).some(v => v < minimumStarts);
   return {
-    settings, pass, usedOlder, sparseStarts, started: fresh.recent / paceDays, added: added / paceDays, startedToday,
+    settings, pass, usedOlder, sparseStarts, started: fresh.recent / paceDays, started28: starts28 / 28, startedToday,
     cards: cards.slice(0, n + 1), reviews: reviews.slice(0, n + 1),
     newCards: fresh.cards.map((v, i) => i ? v / (fresh.seen[i] || 1) : 1),
     newReviews: fresh.reviews.map((v, i) => v / (fresh.seen[i] || 1) || (i ? 0 : 1))
   };
 }
 
-function projectDue(model, mode) {
+function projectDue(model, pace) {
   if (!model) return null;
-  const pace = mode === "none" ? 0 : model[mode];
   const cards = model.cards.slice(), reviews = model.reviews.slice();
   for (let day = 0; day < cards.length; day++) {
     // Today's completed studies already have new due dates in the schedule.

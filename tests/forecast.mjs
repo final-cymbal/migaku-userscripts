@@ -61,10 +61,10 @@ const zeros = () => Array(15).fill(0);
 const due = zeros();
 due[0] = 100;
 due[7] = 30;
-const forecast = (rows, initial = due) => fitForecast(rows, today, 42, [zeros(), zeros(), zeros(), zeros(), initial]);
+const forecast = (rows, initial = due) => fitForecast(rows, today, [zeros(), zeros(), zeros(), zeros(), initial]);
 assert.equal(forecast([]), null);
 assert.equal(forecast(Array.from({length: 50}, (_, i) => [i, today - 1, 2, 1])), null);
-assert.equal(projectDue(null, 'none'), null);
+assert.equal(projectDue(null, 0), null);
 
 // 20% failed and all those cards returned at +7 and +14 in older history.
 // Vary only the recent pass rate. Today's results are incomplete.
@@ -81,14 +81,14 @@ function history(failures) {
 for (const fails of [0, 20, 40, 100]) {
   const model = forecast(history(fails));
   assert.equal(model.pass, (100 - fails) / 100);
-  const { cards, reviews } = projectDue(model, 'none');
+  const { cards, reviews } = projectDue(model, 0);
   assert.equal(cards[0], null);
   assert.equal(cards[7], 30 + fails);
   assert.equal(cards[14], fails + Math.round(30 * fails / 100)); // no recursive returns
   assert.ok(reviews.every((v, i) => v >= cards[i]));
 }
 
-// 2 starts/day, 3 additions/day. A second encounter on the same day is
+// 2 first reviews/day over 14 days, 1/day over 28 days. A second encounter on the same day is
 // another review, never another card. The one start today already has a due date.
 const rows = history(0);
 for (let i = 0; i < 28; i++) {
@@ -97,12 +97,12 @@ for (let i = 0; i < 28; i++) {
 rows.push([400, today, 0, 1]);
 const model = forecast(rows, zeros());
 assert.equal(model.started, 2);
-assert.equal(model.added, 3);
-assert.equal(projectDue(model, 'none').cards[7], 0);
-assert.equal(projectDue(model, 'started').cards[7], 3);
-assert.equal(projectDue(model, 'started').reviews[7], 5);
-assert.equal(projectDue(model, 'added').cards[7], 5);
-assert.equal(projectDue(model, 'started').cards[8], 4);
+assert.equal(model.started28, 1);
+assert.equal(projectDue(model, 0).cards[7], 0);
+assert.equal(projectDue(model, model.started).cards[7], 3);
+assert.equal(projectDue(model, model.started).reviews[7], 5);
+assert.equal(projectDue(model, 3).cards[7], 5);
+assert.equal(projectDue(model, model.started).cards[8], 4);
 
 // A card just seen yesterday comes back more often than one on a long
 // interval. The older cohort has no +1 returns, the short one always does.
@@ -115,7 +115,7 @@ const bucket = [zeros(), zeros(), zeros(), zeros(), zeros()];
 bucket[0][0] = 60;
 bucket[4][0] = 100;
 // The day -10 non-return gets slightly more weight than the day -11 return.
-assert.equal(projectDue(fitForecast(repeats, today, 0, bucket), 'none').cards[1], 29);
+assert.equal(projectDue(fitForecast(repeats, today, bucket), 0).cards[1], 29);
 
 // Distinguish a measured pass rate, a detected target and a manual override.
 const config = new Map();
@@ -166,8 +166,8 @@ function scenario(nextDue, settings, beforeType=2) {
     events.push([i,today-20,beforeType,1],[i,today-13,2,1],
       [i+100,today-1,2,1,nextDue],[i+200,today-1,1,2,nextDue]);
   }
-  const fitted=fitForecast(events,today,0,[zeros(),zeros(),zeros(),zeros(),due],null,settings);
-  const projected=projectDue(fitted,'none');
+  const fitted=fitForecast(events,today,[zeros(),zeros(),zeros(),zeros(),due],null,settings);
+  const projected=projectDue(fitted,0);
   assert.ok(Math.abs(fitted.pass - scenarioPass) < 1e-10);
   assert.ok(projected.reviews.every((v,i)=>!i || v>=projected.cards[i]));
   assert.ok(projected.cards.every((v,i)=>!i || (v>=due[i] && v<=130)));
@@ -211,24 +211,24 @@ assert.equal(custom.learningCounts[7], 14);
 assert.equal(academy.knownCounts[7], 14);
 assert.equal(both.counts[7], 28);
 assert.equal(both.counts.length, 15);
-assert.equal(custom.forecast.added, 1);
-assert.equal(academy.forecast.added, 0);
+assert.equal(custom.forecast.started, 1);
+assert.equal(academy.forecast.started28, 0.5);
 assert.equal(academy.forecast.started, 1);
 assert.equal(both.forecast.started, 2);
 assert.equal(both.forecast.pass, 0.5);
 assert.equal(custom.forecast.pass, 0);
 assert.equal(academy.forecast.pass, 1);
-assert.equal(projectDue(custom.forecast, 'none').reviews[7], 28);
-assert.equal(projectDue(both.forecast, 'none').cards[7], 28);
-assert.equal(projectDue(both.forecast, 'started').cards[7], 32);
-assert.equal(projectDue(both.forecast, 'added').cards[7], 30);
+assert.equal(projectDue(custom.forecast, 0).reviews[7], 28);
+assert.equal(projectDue(both.forecast, 0).cards[7], 28);
+assert.equal(projectDue(both.forecast, both.forecast.started).cards[7], 32);
+assert.equal(projectDue(both.forecast, both.forecast.started28).cards[7], 30);
 assert.equal((await fetchDueStats('ja', '99')).forecast, null);
 // With the same distribution, clear today's backlog before estimating returns.
 db.run('UPDATE card SET balancedDue=? WHERE deckId=1 AND interval > 0', [today-2]);
 const late = await fetchDueStats('ja', '1');
 assert.equal(late.counts[0], 0);
 assert.equal(late.forecast.cards[0], 14);
-assert.equal(projectDue(late.forecast, 'none').cards[0], null);
+assert.equal(projectDue(late.forecast, 0).cards[0], null);
 // Simulate a long pause with seven creations a day and no recent starts.
 db.run('DELETE FROM review; DELETE FROM card');
 db.run("INSERT INTO deck VALUES (5,'ja',0)");
@@ -241,7 +241,7 @@ const selected = JSON.stringify(['1', '2']);
 const paused = await fetchDueStats('ja', selected);
 assert.equal(paused.counts[7], 99);
 assert.equal(paused.forecast.started, 0);
-assert.equal(paused.forecast.added, 7);
+assert.equal(paused.forecast.started28, 0);
 assert.equal(paused.forecast.sparseStarts, true);
 for (const [age, grade] of [[90,0], [89,1], [89,2], [87,2]]) {
   db.run('INSERT INTO review SELECT id,?,?,0 FROM card WHERE deckId = 1', [today-age,grade]);
@@ -250,9 +250,22 @@ const restored = (await fetchDueStats('ja', selected)).forecast;
 assert.equal(restored.started, 0);
 assert.equal(restored.usedOlder, true);
 assert.equal(restored.sparseStarts, false);
-assert.equal(projectDue(restored, 'none').cards[7], 99);
-assert.equal(projectDue(restored, 'added').cards[7], 99 + 3*7);
-assert.equal(projectDue(restored, 'added').reviews[7], 99 + 4*7);
+assert.equal(projectDue(restored, 0).cards[7], 99);
+assert.equal(projectDue(restored, 7).cards[7], 99 + 3*7);
+assert.equal(projectDue(restored, 7).reviews[7], 99 + 4*7);
+
+// Even without recent creations a custom pace can use earlier introductions.
+db.run('UPDATE card SET created=0');
+const noCreations = (await fetchDueStats('ja', selected)).forecast;
+assert.deepEqual(projectDue(noCreations, 7), projectDue(restored, 7));
+// Separate 14/28-day boundaries, same-day retries and incomplete today.
+for (const [id, age] of [[11,28],[12,29],[13,15],[14,14],[14,14],[15,0]]) {
+  db.run('INSERT INTO review VALUES(?,?,0,0)', [id,today-age]);
+}
+const windows = (await fetchDueStats('ja', selected)).forecast;
+assert.equal(windows.started, 1/14);
+assert.equal(windows.started28, 3/28);
+assert.equal(windows.startedToday, 1);
 
 // Run the transition through the released SQL for both course and custom cards.
 // Keep scheduled bars identical and let only the forecast move.

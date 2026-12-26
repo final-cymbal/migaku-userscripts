@@ -54,10 +54,10 @@ Custom Stats remembers the selection per language on this device, independently 
 
 In **Statistics → Cards Due**, **In 7 days** estimates distinct cards on that specific day. The bars and cumulative total show the current schedule. The purple line estimates daily cards for up to 14 days. Tap or hover over a day to see the estimated number of reviews including same-day retries.
 
-Choose a pace beside the pass rate. This only changes the forecast.
+Tap the **new/day** or **No new cards** button beside FSRS. Your choice is saved on this device and only affects the forecast.
 
-- **Started/day** uses your recent first studies, including Academy cards. This is the default.
-- **Added/day** assumes you start cards as fast as you create them. Like Cards Added, it excludes course imports.
+- **Last 14 days** (default) and **Last 28 days** show average daily first reviews for the selected decks, including Academy. Days off count as zero. Creating a card or retrying it does not count.
+- **Custom** sets a daily target for first reviews. Entering zero selects **No new cards**.
 - **No new cards** models a break from starting cards. Previously started cards can still return.
 
 The difference between two forecasts is the extra load **on that day**. Seven starts a day means 49 introductions in a week, plus any returns. When recent starts are scarce, the chart can use up to 200 earlier starts from the past 180 days in your selected decks. A note flags older or limited history. With very little history, the estimate may miss repeats.
@@ -66,7 +66,7 @@ Tap **Set FSRS** or the **FSRS %** button to check the retention target. A blank
 
 If you recently changed retention, enter **Previous target** and **Days since switch** once. For example, after switching from 85% to 80% two days ago, use 80, 85 and 2. When the script detects a change on its own, it starts counting from the first day it observes the change. You can correct the date by changing the number of days.
 
-The selected decks and language determine the sample. Started and added are simple averages over the last 14 complete study days. The displayed pass rate uses returning cards during those days. A failure at any point in a day counts as a failed card that day. Both pass rate and return patterns weight recent results more heavily. Yesterday gets four times the baseline weight, day four gets 2.5 times and day seven gets 1.75 times.
+The selected decks and language determine the sample. The displayed pass rate uses returning cards over the last 14 complete study days. A failure at any point in a day counts as a failed card that day. Both pass rate and return patterns weight recent results more heavily. Yesterday gets four times the baseline weight, day four gets 2.5 times and day seven gets 1.75 times.
 
 The estimate combines up to 28 complete days of return patterns with the next dates assigned after recent reviews. Within each interval group, measured performance contributes 80% of the predicted pass probability and the target contributes 20% if available. The displayed pass rate stays independent of the target.
 

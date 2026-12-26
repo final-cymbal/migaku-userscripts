@@ -152,22 +152,6 @@
 }
 .MCS__forecast span { opacity: .8 }
 .MCS__outlook strong { font-size: 15px }
-.MCS__pace select {
-  -webkit-appearance: none;
-  appearance: none;
-  font: inherit;
-  color: inherit;
-  background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 12px center / 5px 5px no-repeat,
-              linear-gradient(135deg, currentColor 50%, transparent 50%) right 7px center / 5px 5px no-repeat,
-              #8882cf22;
-  border: 1px solid #8882cf66;
-  border-radius: 9px;
-  min-height: 32px;
-  padding: 2px 24px 2px 8px;
-  cursor: pointer;
-}
-.MCS__pace option { background: Canvas; color: CanvasText }
-
 @media (min-width: 681px) {
   #migaku-custom-stats-vue-container [data-card-id="CardsDue"] .MCS__floating-button {
     top: 0 !important;
@@ -286,7 +270,6 @@ dialog.MCS__decks::backdrop { background: #06031c99 }
 .MCS__pace { gap: 4px 6px }
 @media(max-width: 380px) {
   .MCS__pace { font-size: 12px; column-gap: 4px }
-  .MCS__pace select { padding-inline: 5px 19px }
 }
 dialog.MCS__retention[open] {
   width: min(390px, 94vw);
@@ -303,7 +286,7 @@ dialog.MCS__retention[open] {
   gap: 8px;
   padding: 5px 0;
 }
-.MCS__retention input {
+.MCS__retention input[type="number"] {
   box-sizing: border-box;
   width: 110px;
   font: inherit;
@@ -319,3 +302,17 @@ dialog.MCS__retention[open] {
 .MCS__retention p { font-size: 13px; margin: 0 0 6px; opacity: .85 }
 .MCS__retention footer { justify-content: flex-end }
 
+.MCS__retention label:has(input[type="radio"]) {
+  justify-content: flex-start;
+  min-height: 36px;
+  cursor: pointer;
+}
+.MCS__retention input[type="radio"] {
+  appearance: auto;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: #7866dc;
+}
+.MCS__retention b { margin-left: auto; color: var(--accent) }
+.MCS__custom { display: flex; align-items: center; justify-content: space-between }

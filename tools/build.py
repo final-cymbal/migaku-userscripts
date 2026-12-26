@@ -50,7 +50,7 @@ def replace_icon(js):
 stats=txt('stats.js')
 head,body=stats.split('// ==/UserScript==',1)
 header=replace_icon(re.sub(r'^// @(require|grant|connect)\s+.*\n','',head,flags=re.M))+'// @grant        none\n// ==/UserScript==\n'
-header = re.sub(r'(?m)^// @version +.*$', '// @version      0.5.0', header)
+header = re.sub(r'(?m)^// @version +.*$', '// @version      0.6.0', header)
 # Include the results of only the three level queries, in the same order used
 # by the original script. No meanings, stories or study data are embedded.
 db=sqlite3.connect('file:'+str(cache/'kanji.db')+'?mode=ro',uri=True)
@@ -117,7 +117,7 @@ due = body[chart:end]
 before = body[:chart]
 original = 'return { labels, counts, knownCounts, learningCounts };'
 assert before.count(original)==1
-before = before.replace(original, '''const forecast = readForecast(db, language, deckId, currentDate, currentDayNumber);
+before = before.replace(original, '''const forecast = readForecast(db, language, deckId, currentDayNumber);
       return { labels, counts, knownCounts, learningCounts, forecast };''')
 # Keep enough days to draw the whole estimate even if the last currently
 # scheduled card falls in the next few days.
