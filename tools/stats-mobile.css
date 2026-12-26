@@ -273,3 +273,49 @@ dialog.MCS__decks::backdrop { background: #06031c99 }
 @media (max-height: 420px) {
   .MCS__decks :is(header,footer) { padding: 3px 0 }
 }
+.MCS__target {
+  font: inherit;
+  color: inherit;
+  background: #8882cf22;
+  border: 1px solid #8882cf66;
+  border-radius: 9px;
+  min-height: 32px;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+.MCS__pace { gap: 4px 6px }
+@media(max-width: 380px) {
+  .MCS__pace { font-size: 12px; column-gap: 4px }
+  .MCS__pace select { padding-inline: 5px 19px }
+}
+dialog.MCS__retention[open] {
+  width: min(390px, 94vw);
+  inset: 0;
+  margin: auto;
+  max-height: 90dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.MCS__retention label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+}
+.MCS__retention input {
+  box-sizing: border-box;
+  width: 110px;
+  font: inherit;
+  font-size: 16px;
+  color: inherit;
+  background: #8882cf20;
+  border: 1px solid var(--line);
+  padding: 7px;
+  border-radius: 9px;
+  min-height: 40px;
+}
+.MCS__retention input:disabled { opacity: .55 }
+.MCS__retention p { font-size: 13px; margin: 0 0 6px; opacity: .85 }
+.MCS__retention footer { justify-content: flex-end }
+

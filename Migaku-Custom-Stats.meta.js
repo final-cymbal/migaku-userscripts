@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Custom Stats
 // @namespace    http://tampermonkey.net/
-// @version      0.4.1
+// @version      0.5.0
 // @author       sguadalupe
 // @description  More stats for Migaku Memory.
 // @license      GPL-3.0

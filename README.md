@@ -62,7 +62,15 @@ Choose a pace beside the pass rate. This only changes the forecast.
 
 The difference between two forecasts is the extra load **on that day**. Seven starts a day means 49 introductions in a week, plus any returns. When recent starts are scarce, the chart can use up to 200 earlier starts from the past 180 days in your selected decks. A note flags older or limited history. With very little history, the estimate may miss repeats.
 
-The selected decks and language determine the sample. The pass rate and daily averages use the last 14 complete study days, including days with no new cards. A returning card that failed at least once that day counts as a fail. For each day ahead, the forecast looks at up to 28 days of past examples with enough follow-up. It measures how often cards came back after a pass, a fail or a first study, taking the previous interval into account.
+Tap **Set FSRS** or the **FSRS %** button to check the retention target. A blank Target follows Migaku when the page exposes one clear setting. Otherwise the forecast uses history alone. A manual target overrides detection for this language on this device. These controls never change Migaku’s settings.
+
+If you recently changed retention, enter **Previous target** and **Days since switch** once. For example, after switching from 85% to 80% two days ago, use 80, 85 and 2. When the script detects a change on its own, it starts counting from the first day it observes the change. You can correct the date by changing the number of days.
+
+The selected decks and language determine the sample. Started and added are simple averages over the last 14 complete study days. The displayed pass rate uses returning cards during those days. A failure at any point in a day counts as a failed card that day. Both pass rate and return patterns weight recent results more heavily. Yesterday gets four times the baseline weight, day four gets 2.5 times and day seven gets 1.75 times.
+
+The estimate combines up to 28 complete days of return patterns with the next dates assigned after recent reviews. Within each interval group, measured performance contributes 80% of the predicted pass probability and the target contributes 20% if available. The displayed pass rate stays independent of the target.
+
+When the previous target is known, the forecast approximates the change in repeat spacing after older successful reviews using the [FSRS-5 interval formula](https://github.com/open-spaced-repetition/awesome-fsrs/wiki/The-Algorithm). It limits the multiplier to 0.65–1.75 and preserves one-day steps. The adjustment fades as older examples leave the sample. All currently scheduled cards keep their assigned dates. The purple line is an estimate, especially after a switch.
 
 The estimate assumes you clear today's remaining cards and overdue work, then study daily. Changes to your schedule or a small history can make it less reliable. With fewer than 14 recent graded card-days or less than a week of follow-up, only the schedule appears. The calculation runs locally and leaves Migaku's scheduling alone.
 

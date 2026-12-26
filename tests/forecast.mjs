@@ -114,7 +114,76 @@ for (let i = 0; i < 30; i++) {
 const bucket = [zeros(), zeros(), zeros(), zeros(), zeros()];
 bucket[0][0] = 60;
 bucket[4][0] = 100;
-assert.equal(projectDue(fitForecast(repeats, today, 0, bucket), 'none').cards[1], 30);
+// The day -10 non-return gets slightly more weight than the day -11 return.
+assert.equal(projectDue(fitForecast(repeats, today, 0, bucket), 'none').cards[1], 29);
+
+// Distinguish a measured pass rate, a detected target and a manual override.
+const config = new Map();
+const stores = new Map();
+const doc = {getElementById: () => ({__vue_app__:{config:{globalProperties:{$pinia:{_s:stores}}}}})};
+const { readSettings, targetPercent, spacingRatio } = new Function('document', 'localStorage', 'saveSetting', `
+  const sampleDays = 28, forecastDaysAhead = 14;
+  ${section('function targetPercent(', 'async function fetchDueStats(')}
+  return {readSettings:forecastSettings, targetPercent, spacingRatio};`)(
+    doc, {getItem: key => config.get(key)}, (key, value) => config.set(key, value));
+for (const v of ['80%', 0.8, '0.8', 80]) assert.equal(targetPercent(v), 80);
+for (const v of [0, 1, NaN, -80, 120, '80 cards', true, null]) assert.equal(targetPercent(v), null);
+stores.set('study', {passRate: 0.77});
+assert.equal(readSettings('ja', today).target, null);
+stores.set('study', {studySettings:{ja:{desiredRetention:0.85}}});
+assert.equal(readSettings('ja', today - 2).target, 85);
+assert.equal(readSettings('fr', today - 2).target, null);
+stores.get('study').studySettings.ja.desiredRetention = 80;
+const changed = readSettings('ja', today);
+assert.equal(changed.target, 80);
+assert.equal(changed.previous, 85);
+assert.equal(changed.since, today);
+assert.ok(spacingRatio(changed) > 1 && spacingRatio(changed) < 1.75);
+assert.equal(readSettings('ja', today + 2).since, today);
+assert.equal(readSettings('ja', today + 42).previous, null);
+stores.set('settings', {fsrsRetention:90});
+assert.equal(readSettings('ja', today).target, null);
+config.set('migaku-due-retention-v1:ja',JSON.stringify({manual:80, target:80}));
+assert.equal(readSettings('ja', today).target, 80);
+assert.equal(readSettings('en', today).target, 90);
+stores.set('settings', {fsrsEnabled:false, fsrsRetention:90});
+assert.equal(readSettings('en', today).target, null);
+
+const shift = {...changed, since:today-2};
+// Equal raw counts. A successful review yesterday matters more than a
+// failure two weeks ago. Today's incomplete results cannot affect recall.
+const weighted = [];
+for (let i=0; i<20; i++) {
+  weighted.push([i,today-14,1,1],[i+20,today-1,2,1],[i+40,today,1,1]);
+}
+assert.ok(forecast(weighted).pass > 0.7 && forecast(weighted).pass < 0.8);
+
+// Older successes came back after seven days. The recent booking is
+// informative even if there is not a single complete week on the new target.
+function scenario(nextDue, settings, beforeType=2) {
+  const events=[];
+  for (let i=0;i<100;i++) {
+    events.push([i,today-20,beforeType,1],[i,today-13,2,1],
+      [i+100,today-1,2,1,nextDue],[i+200,today-1,1,2,nextDue]);
+  }
+  const fitted=fitForecast(events,today,0,[zeros(),zeros(),zeros(),zeros(),due],null,settings);
+  const projected=projectDue(fitted,'none');
+  assert.ok(Math.abs(fitted.pass - scenarioPass) < 1e-10);
+  assert.ok(projected.reviews.every((v,i)=>!i || v>=projected.cards[i]));
+  assert.ok(projected.cards.every((v,i)=>!i || (v>=due[i] && v<=130)));
+  return projected;
+}
+const olderWeight = 1 + 3 * 2 ** (-12 / 3);
+const scenarioPass = (400 + 100 * olderWeight) / (800 + 100 * olderWeight);
+const unchanged = scenario(null, {target:85});
+const moved = scenario(null, shift);
+assert.ok(moved.cards[7]<unchanged.cards[7] && moved.cards[10]>unchanged.cards[10]);
+assert.deepEqual(scenario(null,{...shift,since:today-42}),scenario(null,{target:80}));
+assert.ok(scenario(today+6,{target:80}).cards[7]>scenario(today+11,{target:80}).cards[7]);
+assert.ok(scenario(today+11,shift).cards[12]>scenario(null,shift).cards[12]);
+assert.equal(scenario(null,shift,1).cards[7],scenario(null,{target:80},1).cards[7]);
+assert.ok(scenario(today+6,shift).cards[7] >= due[7]);
+
 
 db.run(`CREATE TABLE deck(id INTEGER, lang TEXT, del INTEGER);
   CREATE TABLE card(id INTEGER, deckId INTEGER, created INTEGER, lessonId TEXT,
@@ -184,6 +253,38 @@ assert.equal(restored.sparseStarts, false);
 assert.equal(projectDue(restored, 'none').cards[7], 99);
 assert.equal(projectDue(restored, 'added').cards[7], 99 + 3*7);
 assert.equal(projectDue(restored, 'added').reviews[7], 99 + 4*7);
+
+// Run the transition through the released SQL for both course and custom cards.
+// Keep scheduled bars identical and let only the forecast move.
+db.run('DELETE FROM review; DELETE FROM card');
+for (const deck of [1,2]) {
+  const offset = deck * 1000;
+  db.run(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<160)
+    INSERT INTO card SELECT ? + i, ?, 0, ?, 0,0,0,30,? FROM n`,
+    [offset,deck,deck===2 ? 'lesson' : null,today+30]);
+  for (const [age,min,max] of [[20,1,80],[13,1,80],[1,81,120]]) {
+    db.run('INSERT INTO review SELECT id,?,2,0 FROM card WHERE id BETWEEN ? AND ?',
+      [today-age,offset+min,offset+max]);
+  }
+  db.run('UPDATE card SET balancedDue=? WHERE id BETWEEN ? AND ?', [today,offset+121,offset+150]);
+  db.run('UPDATE card SET balancedDue=? WHERE id BETWEEN ? AND ?', [today+7,offset+151,offset+160]);
+}
+const before = {};
+for (const selection of ['1','2','all']) before[selection]=await fetchDueStats('ja',selection);
+globalThis.localStorage={getItem:()=>JSON.stringify({manual:80,target:80,previous:85,since:today-2})};
+try {
+  for (const selection of ['1','2','all']) {
+    const after=await fetchDueStats('ja',selection);
+    const old=before[selection];
+    assert.deepEqual(after.counts,old.counts);
+    assert.ok(after.forecast.cards[7]<old.forecast.cards[7]);
+    assert.ok(after.forecast.cards[10]>old.forecast.cards[10]);
+    assert.equal(after.forecast.settings.target,80);
+    assert.equal(after.forecast.pass,1);
+    assert.equal(after.counts[7],selection==='all'?20:10);
+  }
+} finally { delete globalThis.localStorage; }
+
 
 db.close();
 console.log('Cards Due forecasts passed for custom, Academy, mixed and empty decks.');

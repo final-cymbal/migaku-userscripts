@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Only mounted inside the Cards Due widget. Switching scenarios reuses the
 // same aggregates and never changes Migaku's deck or scheduling settings.
-function useDueForecast(stats) {
+function useDueForecast(stats, refresh) {
   const key = "migaku-due-pace";
   const mode = vue.ref("started");
   try {
@@ -9,6 +9,76 @@ function useDueForecast(stats) {
     if (["added", "none"].includes(saved)) mode.value = saved;
   } catch {}
   const estimate = vue.computed(() => projectDue(stats.value?.forecast, mode.value));
+  let dialog;
+  const close = () => dialog?.close();
+  vue.onBeforeUnmount(close);
+  vue.watch(stats, close);
+  function openSettings() {
+    const saved = stats.value?.forecast?.settings;
+    if (!saved || dialog) return;
+    const box = dialog = document.createElement("dialog");
+    box.className = "MCS__decks MCS__retention";
+    box.dataset.theme = document.documentElement.dataset.mgkTheme || "dark";
+    box.setAttribute("aria-label", "FSRS forecast");
+    box.innerHTML = `<form>
+      <header><strong>FSRS forecast</strong></header>
+      <p class="MCS__detected"></p>
+      <label>Target (%)<input name="targetPct" type="number" inputmode="decimal" min="50" max="99.9" step="0.1"></label>
+      <label>Previous target (%)<input name="previous" type="number" inputmode="decimal" min="50" max="99.9" step="0.1" placeholder="Optional"></label>
+      <label hidden>Days since switch<input name="days" type="number" inputmode="numeric" min="0" max="42" value="0"></label>
+      <p>Recent reviews count more. Changes here only affect this forecast. Your study settings stay the same.</p>
+      <p role="alert" hidden>Couldn’t save on this device. Check site storage.</p>
+      <footer><button type="button">Cancel</button><button>Apply</button></footer>
+    </form>`;
+    const form = box.querySelector("form");
+    const {targetPct, previous, days} = form.elements;
+    box.querySelector(".MCS__detected").textContent = saved.detected
+      ? `Migaku reports ${saved.detected}%. Leave Target blank to follow it automatically.`
+      : "Enter your Migaku target or leave it blank to use review history alone.";
+    targetPct.placeholder = saved.detected ? `Auto ${saved.detected}` : "History";
+    targetPct.value = saved.manual || "";
+    previous.value = saved.previous || "";
+    if (saved.previous) days.value = saved.today - saved.since;
+    function update() {
+      const current = targetPercent(targetPct.value) || saved.detected;
+      previous.disabled = !current;
+      days.required = !!current && !!previous.value && Number(previous.value) !== current;
+      days.parentElement.hidden = !days.required;
+      days.disabled = !days.required;
+    }
+    targetPct.onchange = () => {
+      const value = targetPercent(targetPct.value) || saved.detected;
+      if (value && saved.target && value !== saved.target && (!previous.value || Number(previous.value) === saved.previous)) {
+        previous.value = saved.target;
+        days.value = 0;
+      }
+      update();
+    };
+    targetPct.oninput = previous.oninput = update;
+    update();
+    box.querySelector("button").onclick = close;
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (saved !== stats.value?.forecast?.settings) return close();
+      const manual = targetPercent(targetPct.value);
+      const target = manual || saved.detected;
+      const config = {manual, target, previous: days.required ? targetPercent(previous.value) : null,
+        since: saved.today - Number(days.value)};
+      try {
+        localStorage.setItem(retentionKey(saved.language), JSON.stringify(config));
+      } catch {
+        box.querySelector("[role=alert]").hidden = false;
+        return;
+      }
+      close();
+      refresh();
+    };
+    box.onkeydown = e => e.stopPropagation();
+    box.onclose = () => { box.remove(); dialog = null; };
+    document.body.append(box);
+    box.showModal();
+  }
+
   function summary() {
     const { h } = vue;
     const data = stats.value;
@@ -29,7 +99,12 @@ function useDueForecast(stats) {
         h("span", scheduled)
       ]),
       h("div", { class: "MCS__pace" }, [
-        h("span", `${Math.round(model.pass * 100)}% pass · ${paceDays}d`),
+        h("span", { title: "14 complete days, weighted toward recent reviews" },
+          `${Math.round(model.pass * 100)}% pass`),
+        model.settings && h("button", {
+          class: "MCS__target", type: "button", "aria-haspopup": "dialog",
+          title: "FSRS target for the forecast", onClick: openSettings
+        }, model.settings.target ? `FSRS ${model.settings.target}%` : "Set FSRS"),
         h("select", {
           "aria-label": "New cards per day for the forecast",
           title: "Use daily averages from the last 14 complete days or pause new cards",

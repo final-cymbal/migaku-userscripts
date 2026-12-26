@@ -50,7 +50,7 @@ def replace_icon(js):
 stats=txt('stats.js')
 head,body=stats.split('// ==/UserScript==',1)
 header=replace_icon(re.sub(r'^// @(require|grant|connect)\s+.*\n','',head,flags=re.M))+'// @grant        none\n// ==/UserScript==\n'
-header = re.sub(r'(?m)^// @version +.*$', '// @version      0.4.1', header)
+header = re.sub(r'(?m)^// @version +.*$', '// @version      0.5.0', header)
 # Include the results of only the three level queries, in the same order used
 # by the original script. No meanings, stories or study data are embedded.
 db=sqlite3.connect('file:'+str(cache/'kanji.db')+'?mode=ro',uri=True)
@@ -125,7 +125,7 @@ before = before.replace('const extraDays = 5;', 'const extraDays = Math.max(5, f
 before = before.replace('endDayNumber = typeof maxDue === "number" ? maxDue : currentDayNumber + forecastDays - 1;',
                         'endDayNumber = Math.max(maxDue || 0, currentDayNumber + forecastDaysAhead);')
 for target, edit in [
- ('const cardsDueContainer = vue.ref(null);', 'const outlook = useDueForecast(dueStats);\n      const compactDue = vue.ref(false);\n      const cardsDueContainer = vue.ref(null);'),
+ ('const cardsDueContainer = vue.ref(null);', 'const outlook = useDueForecast(dueStats, () => dueStatsStore.fetchDueStatsIfNeeded(language.value, selectedDeckId.value));\n      const compactDue = vue.ref(false);\n      const cardsDueContainer = vue.ref(null);'),
  ('let hideDates = false;', 'compactDue.value = cardsDueContainer.value.clientWidth < 480;\n        let hideDates = false;'),
  ('const chartOptions = vue.computed(() => {\n        return {', 'const chartOptions = vue.computed(() => {\n        return outlook.options({'),
  ('        };\n      });\n      return (_ctx, _cache)', '        }, compactDue.value);\n      });\n      return (_ctx, _cache)'),
@@ -141,7 +141,7 @@ for target, edit in [
 i = due.index('footer: function(context) {')
 j = due.index('\n              },', i)
 due = due[:i] + 'footer: outlook.footer' + due[j:]
-helpers = ''.join(textwrap.indent((root/'src'/name).read_text(encoding='utf-8'), '  ') for name in ('forecast.js','due-chart.js'))
+helpers = ''.join(textwrap.indent((root/'src'/name).read_text(encoding='utf-8'), '  ') for name in ('forecast.js','retention.js','due-chart.js'))
 body = before[:start] + helpers + before[start:] + due + body[end:]
 body = with_decks(body, (root / 'src/stats-decks.js').read_text(encoding='utf-8'))
 # Use local CommonJS exports to prevent conflicts with the site's globals.
@@ -168,7 +168,7 @@ src=header+'''
 // Original Migaku Custom Stats 0.3.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Original script: https://greasyfork.org/scripts/532595
 // Upstream source: https://github.com/SebastianGuadalupe/MigakuStats
-// Modified by final-cymbal on 2026-12-24 for offline dependencies, shared updates, compact layout, deck filters and forecasts.
+// Modified by final-cymbal on 2026-12-26 for offline dependencies, shared updates, compact layout, deck filters and forecasts.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
 // Source and build instructions: https://github.com/final-cymbal/migaku-userscripts
