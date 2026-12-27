@@ -14,6 +14,7 @@ output.mkdir(exist_ok=True)
 def source(label):
     code = (root / 'src' / (label + '.js')).read_text(encoding='utf-8')
     for path, needed in [('tools/tracking.js', label != 'Migaku-Mobile'),
+                         ('src/verbs.js', label == 'MigakuPopupExtended'),
                          ('src/mining.js', label == 'Migaku-Card-Badge')]:
         marker = '  // @include ' + path
         if code.count(marker) != int(needed):

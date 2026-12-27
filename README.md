@@ -5,7 +5,7 @@ Four independent Tampermonkey scripts for desktop and mobile browsers, plus an o
 | Install | What it adds |
 | --- | --- |
 | [Migaku Card Badge](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Card-Badge.user.js) | Review counts, a leech finder, word tracking and a [mining list](#tracked-words) in Collection |
-| [MigakuPopupExtended](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js) | Academy notes and links, dictionary shortcuts, kanji counts and word tracking during reviews |
+| [MigakuPopupExtended](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js) | Academy notes and links, dictionary shortcuts, verb breakdowns, kanji counts and word tracking during reviews |
 | [Migaku Mobile](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Mobile.user.js) | A fixed dark palette on touch devices, independent of the iOS appearance setting |
 | [Migaku Custom Stats](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Custom-Stats.user.js) | Charts by sguadalupe, with a two-week review forecast and compact mobile dashboard |
 | [iPhone ZIP with all four scripts](https://github.com/final-cymbal/migaku-userscripts/raw/refs/heads/main/Migaku-iPhone-Update.zip) | The same scripts as above in a single Tampermonkey import |
@@ -76,9 +76,15 @@ The estimate assumes you clear today's remaining cards and overdue work, then st
 
 ### Japanese Study shortcuts on desktop and iPhone
 
-Update **MigakuPopupExtended** to 0.7.1 or later and reload Study. Both shortcuts work directly on review cards, including when the dictionary popup or the separate Mobile appearance script is off.
+Update **MigakuPopupExtended** to 0.9.0 or later and reload Study. The shortcuts work directly on review cards, including when the dictionary popup or the separate Mobile appearance script is off.
 
 From **MigakuPopupExtended 0.8.5**, the **Try Again** label stays hidden until you reveal the answer on custom and Academy review cards. **New** stays visible. Grading and scheduling are unchanged.
+
+Tap **Verbs** to see a copy of the visible sentence with the matching form underlined. The dictionary form and small labels appear above it. For example, 食べていました shows **食べる** with **て-form**, **ている**, **Polite** and **Past**. The popup leaves the original card untouched.
+
+- The script checks whether a supported conjugation of Migaku’s dictionary entry matches the visible text. It can handle endings split across tokens. Plain text needs a matching token sequence from Migaku’s Japanese parser.
+- The labels describe the form. For example, られる gets a short note because its meaning depends on context. The script skips unknown endings, unclear verb classes and uninflected dictionary forms. It can miss slang, longer chains and verbs in the middle of a sentence.
+- This runs only when tapped. There is no external AI call, card edit or grading action. Results depend on Migaku’s dictionary entries and token boundaries. Accuracy on live cards has not been measured.
 
 The numbers follow the visible side of the card and refresh when you reveal the answer or move to the next card.
 
@@ -103,7 +109,7 @@ The snippet uses the existing AI tab. When you select Kanji it requests individu
 
 ## Card Badge
 
-Open a card title in **Card stats** to see its badge on either side. With **MigakuPopupExtended** installed, Japanese custom and Academy cards also show **Kanji** and **Track** above the card text. You can check the target and sentence, confirm a word, then close the card to return to your filtered results.
+Open a card title in **Card stats** to see its badge on either side. With **MigakuPopupExtended** installed, Japanese custom and Academy cards also show **Kanji**, **Track** and **Verbs** above the card text. You can check the target and sentence, confirm a word, then close the card to return to your filtered results.
 
 During Study, reveal the answer. The top-right badge shows lifetime passes and failures, counting retries and excluding the initial learning step. Hover or tap for the pass rate, interval, last miss and up to ten recent results, oldest first. The dot stays gray until five attempts. It then uses the most recent ten attempts, or all attempts if fewer.
 
@@ -222,6 +228,7 @@ python3 tests/snapshot.py
 node tests/forecast.mjs
 node tests/mining.mjs
 node tests/tracking.mjs
+node tests/verbs.mjs
 for script in *.user.js; do node --check "$script" || exit 1; done
 ```
 

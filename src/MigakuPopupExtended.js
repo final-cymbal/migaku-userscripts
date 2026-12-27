@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.8.6
+// @version      0.9.0
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.meta.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
 // @author       sguadalupe
-// @description  Kanji and AI shortcuts, Academy cards and notes, plus Japanese SRS kanji and live word tracking on desktop and mobile.
+// @description  Kanji and AI shortcuts, Academy cards and notes, plus Japanese SRS verb forms, kanji and live word tracking on desktop and mobile.
 // @license      GPL-3.0
 // @icon         https://study.migaku.com/favicon.ico
 // @match        http://*/*
@@ -22,8 +22,8 @@
 
 // Original MigakuPopupExtended 0.1.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Upstream project: https://github.com/SebastianGuadalupe/MigakuPopupExtended
-// Modified by final-cymbal on 2026-12-24. This fork adds Academy notes, review
-// shortcuts, word tracking, word previews and fallback handling.
+// Modified by final-cymbal on 2026-12-27. This fork adds Academy notes, review
+// shortcuts, verb breakdowns, word tracking, word previews and fallback handling.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
 // Source and build instructions: https://github.com/final-cymbal/migaku-userscripts
@@ -1716,6 +1716,7 @@
   // SRS uses the same kanji renderer as the dictionary. No browser
   // extension popup, tap interception on words, or grading hooks required.
   // @include tools/tracking.js
+  // @include src/verbs.js
 
   // Migaku uses accent 4 for Try Again and 5 for New, in every UI language.
   // Custom cards replace the front fields. Academy reuses its fields on both sides.
@@ -1778,6 +1779,17 @@
       #actions button+button{background:#1b444a;color:#a6f5e1}
       #actions{white-space:nowrap;max-width:calc(100vw - 20px)}
       #actions button{font-variant-numeric:tabular-nums}
+      #actions button.verbs{background:#523452;color:#ffdfec}
+      #body .verb{padding:14px 0;border-top:1px solid #ffffff24}
+      #body .forms{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+      #body .forms b{font-size:17px;margin-right:3px;overflow-wrap:anywhere}
+      #body .forms span{font-size:13px;font-weight:600;background:#413c73;color:#f1eeff;border-radius:8px;padding:3px 8px}
+      #body .example{margin-top:9px;font-size:19px;line-height:1.75;overflow-wrap:anywhere}
+      #body .example u{color:#ffd9e8;text-decoration:underline 2px #ff96bd;text-underline-offset:5px}
+      #body .verb small{display:block;color:#cbcbe3;margin-top:8px;line-height:1.45}
+      @media(max-width:470px){
+        #actions button{font-size:12px;padding:5px 7px}
+      }
       #actions .in-academy{color:#8ee9d3}
       #actions button[data-active=true]{background:#8ee9d3;color:#121136}
       #actions button[data-active=false]{background:#1b444a;color:#a6f5e1}
@@ -1785,7 +1797,7 @@
         #actions{top:68px;left:18px}
         #actions button{padding:9px 14px;font-size:14px}
       }
-      @media(max-width:355px){#actions button{font-size:12px;padding:5px 7px}}
+      @media(max-width:355px){#actions button{padding:5px}}
       @media(max-height:500px){#actions{top:6px;left:calc(52px + env(safe-area-inset-left))}}
     `));
     const refresh = button(dialog,'Refresh Academy',async b=>{
@@ -1810,8 +1822,9 @@
       const nodes = study.querySelectorAll('.StudyCard__fields,.CourseStudyCard__fields');
       if (nodes.length === 1 && nodes[0].getClientRects().length) return nodes[0];
     }
-    const kanjiButton=button(actions,'',()=>open(false));
-    const trackButton=button(actions,'',()=>open(true));
+    const kanjiButton=button(actions,'',()=>open('kanji'));
+    const trackButton=button(actions,'',()=>open('track'));
+    button(actions,'Verbs',()=>open('verbs')).className='verbs';
     const total=createElement('span','count'), academy=createElement('span','in-academy');
     const tracked=createElement('span','count');
     kanjiButton.append(createElement('span','','漢 Kanji'),' ',total,' ',academy);
@@ -1945,7 +1958,11 @@
         (r.attributeName!=='class' || r.target===current));
       if (!changes.length) return;
       const content=changes.some(r=>r.attributeName!=='data-mgk-tracking');
-      if (dialog.open) { if (content) dirty=true; return; }
+      if (dialog.open) {
+        if (content) dirty=true;
+        if (content && dialog.dataset.tool==='verbs') dialog.close();
+        return;
+      }
       recount(content);
     });
     dialog.addEventListener('close',()=> {
@@ -1955,19 +1972,34 @@
       if (dirty || current?.innerText!==currentText || !/^\d+$/.test(tracked.textContent)) recount();
       dirty=false;
     });
-    async function open(track) {
+    async function open(tool) {
+      const verbs=tool==='verbs', track=tool==='track';
       if (!current || card()!==current || dialog.open) return;
       cancelCount();
       const key = ++session;
       const valid = () => session===key && dialog.open && current && card()===current && current.innerText===currentText;
       dirty=false;
       currentText = current.innerText;
+      dialog.dataset.tool=tool;
       dialog.dataset.track=String(track);
-      title.textContent = track ? 'Track a word' : 'Kanji breakdown';
-      refresh.hidden=track;
+      title.textContent = verbs ? 'Verb breakdown' : track ? 'Track a word' : 'Kanji breakdown';
+      refresh.hidden=track || verbs;
       actions.hidden=true;
       status.textContent='Reading this card…';
       dialog.showModal();
+      if (verbs) {
+        const lines=visibleVerbLines(current);
+        const plain=lines.filter(line=>!line.tokens.length);
+        if (plain.length) {
+          const controller=new AbortController();
+          dialog.addEventListener('close',()=>controller.abort(),{once:true});
+          const result=await wordRequest(parseVerbLines,{texts:plain.map(l=>l.text)},controller.signal);
+          if (!valid()) return;
+          plain.forEach((line,i)=>{ line.tokens=result.lines?.[i] || []; });
+        }
+        if (valid()) renderVerbs(body,status,verbMatches(lines));
+        return;
+      }
       const result = await readWords({track});
       if (!valid()) return;
       if (result.error) {dirty=true;status.textContent=result.error;return;}

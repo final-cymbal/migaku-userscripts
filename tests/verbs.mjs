@@ -1,0 +1,70 @@
+// Test the shipped matcher against explicit examples, not its own generated forms.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const code=readFileSync(new URL('../MigakuPopupExtended.user.js',import.meta.url),'utf8');
+const start=code.indexOf('function verbForms()');
+const end=code.indexOf('function renderVerbs(',start);
+assert.ok(start>0 && end>start);
+const {match,run}=new Function(code.slice(start,end)+';return {match:verbForms(),run:verbMatches}')();
+
+const cases=[
+  ['見る','見たいです','Want to|Polite'],['読む','読みたくなかったです','Want to|Negative|Past|Polite'],
+  ['聞く','聞いていないです','て-form|ている|Negative|Polite'],
+  ['買う','買った','Past'],['買う','買わない','Negative'],['待つ','待って','て-form'],
+  ['帰る','帰った','Past'],['切る','切った','Past'],['着る','着た','Past'],
+  ['行く','行って','て-form'],['行く','行った','Past'],['聞く','聞いた','Past'],
+  ['泳ぐ','泳いだ','Past'],['遊ぶ','遊んで','て-form'],['読む','読んだ','Past'],
+  ['死ぬ','死んで','て-form'],['話す','話した','Past'],['読む','読まない','Negative'],
+  ['食べる','食べませんでした','Polite|Negative|Past'],['する','しなかった','Negative|Past'],
+  ['来る','来なければ','Negative|Conditional ば'],['くる','きました','Polite|Past'],
+  ['来る','来よう','Volitional'],['勉強する','勉強しましょう','Polite|Volitional'],
+  ['待つ','待とう','Volitional'],['待つ','待てば','Conditional ば'],['寝る','寝たら','たら-form'],
+  ['食べる','食べていました','て-form|ている|Polite|Past'],
+  ['見る','見ていなかった','て-form|ている|Negative|Past'],
+  ['読む','読んでる','て-form|ている (short)'],
+  ['する','してた','て-form|ている (short)|Past'],
+  ['話す','話したくなかった','Want to|Negative|Past'],['言う','言ってみた','て-form|てみる|Past'],
+  ['書く','書いておきます','て-form|ておく|Polite'],['読む','読んでください','て-form|Request'],
+  ['忘れる','忘れてしまった','て-form|てしまう|Past'],['買う','買わせた','Causative|Past'],
+  ['泳ぐ','泳がせる','Causative'],['食べる','食べさせられなかった','Causative|られる|Negative|Past'],
+  ['読む','読ませられました','Causative|られる|Polite|Past'],['する','させて','Causative|て-form'],
+  ['来る','来させられた','Causative|られる|Past'],['起きる','起きながら','ながら'],
+  ['食べる','食べられる','られる'],['分かる','分からなかった','Negative|Past'],
+  ['帰る','帰られました','れる|Polite|Past'],['考える','考えられます','られる|Polite'],
+  ['来る','来られた','られる|Past'],['する','された','れる|Past'],['書く','書かれた','れる|Past'],
+  ['変える','変えた','Past','v1'],['入る','入っていた','て-form|ている|Past','v5r'],
+  ['伝わる','伝わった','Past','動詞-一般-五段-ラ行'],['進める','進めた','Past','動詞-一般-下一段-マ行']
+];
+for (const [lemma,surface,tags,pos='verb'] of cases) {
+  assert.deepEqual(match(lemma,pos,surface),tags.split('|'),surface);
+}
+const reject=[
+  ['食べる','食べる'],['食べる','食べ'],['食べる','食べたく'],['食べる','食べちゃった'],
+  ['食べる','食べれる'],['読む','読めた'],['読む','読まされた'],['読む','読んじゃった'],
+  ['見る','見たそう'],['見る','見っちゃった'],['行く','行いた'],['書く','書った'],
+  ['来る','来った'],['来る','来た','v5r'],['する','すった'],['切る','切た'],
+  ['読む','詠んだ'],['売る','売った',''],['入る','入れた'],['食べる','食べた','noun'],
+  ['食べる','食べた','verb,noun'],['読む','読んだ','v5k'],['見る','見た','v5r'],
+  ['出来る','出来た','形容詞'],['食べる,食う','食べた'],['みる','みたい'],['ある','あった'],
+  ['','でした'],['思う','思われていま'],['書く','書いてXYZ'],['問う','問った']
+];
+for (const [lemma,surface,pos='verb'] of reject) assert.equal(match(lemma,pos,surface),undefined,surface);
+const line=(text,...entries)=>({text,tokens:entries.map(([form,lemma,pos='verb'])=>{
+  const start=text.indexOf(form);
+  return {start,end:start+form.length,lemma,pos};
+})});
+const fish=line('昨日は魚を食べていましたよ。',['魚','魚','noun'],['食べ','食べる'],['いま','いる']);
+const got=run([fish,fish]);
+assert.deepEqual(got,[{before:'昨日は魚を',after:'よ。',surface:'食べていました',lemma:'食べる',
+  tags:['て-form','ている','Polite','Past']}]);
+assert.deepEqual(run([line('歩いて、帰った。',['歩い','歩く'],['帰っ','帰る'])]).map(x=>x.surface),['歩いて','帰った']);
+const quote=run([line('一度だけ言ってみたかったセリフ',['言っ','言う'],['み','みる'])]);
+assert.deepEqual(quote,[{lemma:'言う',before:'一度だけ',surface:'言ってみたかった',after:'セリフ',
+  tags:['て-form','てみる','Want to','Past']}]);
+assert.equal(run([line('食べたかったのに',['食べ','食べる'])])[0].surface,'食べたかった');
+assert.equal(run([line('帰っていたんだよ。',['帰っ','帰る'])])[0].surface,'帰っていた');
+for(const text of ['食べたくなる','食べておいたり','食べてんだ','食べたがってた','食べねえ','食べているXYZ']) {
+  assert.deepEqual(run([line(text,['食べ','食べる'])]),[],text);
+}
+assert.deepEqual(run([line('食べ',['食べ','食べる']),line('ていた。'),line('食べた。')]),[]);
+console.log('Verb tests passed:',cases.length,'forms,',reject.length,'rejections, plus split tokens and boundaries.');
