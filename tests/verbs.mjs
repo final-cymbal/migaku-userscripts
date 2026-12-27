@@ -8,6 +8,33 @@ assert.ok(start>0 && end>start);
 const {match,run,load}=new Function(code.slice(start,end)+';return {match:verbForms(),run:verbMatches,load:verbLexicon}')();
 
 const cases=[
+  ['抑える','抑えておかない','て-form|ておく|Negative','v1'],
+  ['書く','書いておかなかった','て-form|ておく|Negative|Past'],
+  ['読む','読んでおかなくても','て-form|ておく|Negative|て-form|ても'],
+  ['応援する','応援しなければいけない','Must|なければ + いけない'],
+  ['行く','行かなければならない','Must|なければ + ならない'],
+  ['帰る','帰らなくてはいけない','Must|なくては + いけない'],
+  ['見る','見なくてはならなかった','Must|なくては + ならなかった|Past'],
+  ['書く','書かないといけません','Must|ないと + いけません|Polite'],
+  ['言う','言わなければなりませんでした','Must|なければ + なりませんでした|Polite|Past'],
+  ['する','せねばならない','Must|ねば + ならない'],
+  ['来る','来なきゃだめ','Must|なきゃ + だめ'],
+  ['寝る','寝なくちゃいけない','Must|なくちゃ + いけない'],
+  ['読む','読まなきゃ','Conditional (short)|なきゃ'],
+  ['見せる','見せなくちゃ','Conditional (short)|なくちゃ'],
+  ['準備する','準備しておかないといけない','て-form|ておく|Must|ないと + いけない'],
+  ['する','してはならない','Must not|ては + ならない'],
+  ['帰る','帰ってはいけない','Must not|ては + いけない'],
+  ['食べる','食べちゃいけません','Must not|ちゃ + いけません|Polite'],
+  ['飲む','飲んではいけなかった','Must not|では + いけなかった|Past'],
+  ['泳ぐ','泳いじゃダメ','Must not|じゃ + ダメ'],
+  ['遊ぶ','遊んじゃだめです','Must not|じゃ + だめです|Polite'],
+  ['待つ','待たなくてもいい',"Don't have to|なくても + いい"],
+  ['行く','行かなくていい',"Don't have to|なくて + いい"],
+  ['する','しないでもいい',"Don't have to|ないでも + いい"],
+  ['使う','使ってもいい','OK to|ても + いい'],
+  ['読む','読んでもいいです','OK to|でも + いいです|Polite'],
+  ['言う','言わないでください','Negative|Request'],
   ['出す','出せ','Imperative'],['待つ','待て','Imperative'],['食べる','食べろ','Imperative'],
   ['する','しろ','Imperative'],['来る','来い','Imperative'],['くる','こい','Imperative'],
   ['ケンカする','ケンカして','て-form'],['できる','できなければ','Negative|Conditional ば'],
@@ -49,6 +76,9 @@ for (const [lemma,surface,tags,pos='verb'] of cases) {
   assert.deepEqual(match(lemma,pos,surface),tags.split('|'),surface);
 }
 const reject=[
+  ['飲む','飲んちゃだめ'],['食べる','食べじゃいけない'],['書く','書いてならない'],
+  ['帰る','帰らなければならません'],['する','しねばならない'],['行く','行かないといけ'],
+  ['読む','読んでよかった'],['行く','行かなくてよかった'],['言う','言ってはいけなく'],
   ['食べる','食べ'],['食べる','食べたく'],['食べる','食べじゃった'],
   ['食べる','食べれる'],['読む','読めた'],['読む','読まされた'],['読む','読んちゃった'],
   ['見る','見たそう'],['見る','見っちゃった'],['行く','行いた'],['書く','書った'],
@@ -84,6 +114,10 @@ console.log('Verb tests passed:',cases.length,'forms,',reject.length,'rejections
 const table=await load();
 assert.equal(table,'\n'+readFileSync(new URL('../src/verb-lexicon.txt',import.meta.url),'utf8'));
 const examples=[
+  ['力を抑えておかないと暴走するし','抑えておかない 暴走する'],
+  ['勉強しなければいけないと思っていたんだけれど','勉強しなければいけない 思っていた'],
+  ['早く帰らなくてはいけない。まだ帰ってはいけない。','帰らなくてはいけない 帰ってはいけない'],
+  ['ここで泳いじゃダメだよ。書かなくても良い。','泳いじゃダメだ 書かなくても良い'],
   ['友達とケンカして腹が立ってる。大声で叫びたい。','ケンカして 立ってる 叫びたい'],
   ['本当だと言うのなら、証拠を出せ！それができなければ、原因を排除するまでだ！','言う 出せ できなければ 排除する'],
   ['出せ。出せるかな。',''],
@@ -118,7 +152,16 @@ console.log('Full-line tests passed with missing and partial Migaku tags.');
 
 // Explicit selections establish both boundaries, even with no useful tag.
 const exact=(text,...tokens)=>run([line(text,...tokens)],table,true);
+for (const [text,lemma] of [['しなければいけないと','する'],['応援しなければいけないと','応援する']]) {
+  assert.deepEqual(exact(text),[{lemma,surface:text.slice(0,-1),tags:['Must','なければ + いけない'],before:'',after:'と'}]);
+}
+assert.deepEqual(exact('抑えておかないと')[0].tags,['て-form','ておく','Negative']);
+assert.deepEqual(exact('行っちゃいけない'),[]); // 行く or 行う, no trusted reading
+assert.deepEqual(exact('行っちゃいけない',['行っ','行く'])[0].tags,['Must not','ちゃ + いけない']);
 for (const [surface,lemma,tags] of [
+  ['抑えて','抑える',['て-form']],['抑えておかない','抑える',['て-form','ておく','Negative']],
+  ['しなければいけない','する',['Must','なければ + いけない']],
+  ['やらなきゃいけない','やる',['Must','なきゃ + いけない']],
   ['立ってる','立つ',['て-form','ている (short)']],['言う','言う',['Plain']],
   ['出せ','出す',['Imperative']],['できなければ','できる',['Negative','Conditional ば']],
   ['排除する','排除する',['Plain']],['してた','する',['て-form','ている (short)','Past']]
@@ -130,3 +173,28 @@ for (const text of ['立っ','腹が立ってる','立ってるんだろ','言�
   assert.deepEqual(exact(text),[],text);
 }
 console.log('Selected verb checks passed for complete forms, partial selections and ambiguity.');
+
+// Check the labels the user actually sees, including the single-tag case.
+const renderEnd=code.indexOf('function selectedCardVerb(',end);
+assert.ok(renderEnd>end);
+const element=(tag,cls,text)=>({tag,text,children:[],append(...items){this.children.push(...items);}});
+const render=new Function('createElement',code.slice(end,renderEnd)+';return renderVerbs;')(element);
+function displayed(result) {
+  const body=element();
+  render(body,[result]);
+  return body.children[0].children[0].children.map(node=>node.text);
+}
+assert.deepEqual(displayed(exact('持って')[0]),['持つ','て-form']);
+assert.deepEqual(displayed(run([line('兄に持って行った。')],table)[0]),['持つ','て-form']);
+assert.deepEqual(displayed(exact('読んで')[0]),['読む','て-form']);
+assert.deepEqual(displayed(exact('話してて')[0]),['話す','ている (short)','て-form']);
+console.log('Verb display checks passed for simple and chained て-forms.');
+
+// Underline exact occurrences before grouping the results. Leave an
+// ambiguous spelling alone even if another line has a matching verb tag.
+const lines=[line('２個ずつ分けて'),line('本を読んで、また読んで。'),line('行った。'),line('行った。',['行っ','行く'])];
+const ranges=[];
+const grouped=run(lines,table,false,(line,start,end)=>ranges.push([lines.indexOf(line),start,end]));
+assert.deepEqual(ranges,[[0,4,7],[1,2,5],[1,8,11],[3,0,3]]);
+assert.deepEqual(grouped.map(item=>item.surface),['分けて','読んで','行った']);
+console.log('Verb underline checks passed for repeated forms and identical lines with different tags.');

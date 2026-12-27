@@ -76,14 +76,16 @@ The estimate assumes you clear today's remaining cards and overdue work, then st
 
 ### Japanese Study shortcuts on desktop and iPhone
 
-Update **MigakuPopupExtended** to 0.11.0 or later and reload Study. The shortcuts work directly on review cards, including when the dictionary popup or the separate Mobile appearance script is off.
+Update **MigakuPopupExtended** to 0.12.0 or later and reload Study. The shortcuts work directly on review cards, including when the dictionary popup or the separate Mobile appearance script is off.
 
 From **MigakuPopupExtended 0.8.5**, the **Try Again** label stays hidden until you reveal the answer on custom and Academy review cards. **New** stays visible. Grading and scheduling are unchanged.
 
-Tap **Verbs** to scan the visible Japanese text. Each result shows the dictionary form, labels and an underlined example. Short forms also show their longer equivalent, such as **読んじゃった → 読んでしまった**. The original card stays untouched.
+Tap **Verbs** to underline every recognized verb in the tappable text at the top, including repeated uses. Each result below shows the dictionary form, labels and an underlined example. Short forms also show their longer equivalent, such as **読んじゃった → 読んでしまった**. The original card stays untouched.
 
 **Missed a verb?** In **Verbs**, tap its first and last characters in the Japanese text at the top. For **立ってる**, tap **立** then **る**. The script checks the whole selection immediately. Include the endings and leave out punctuation. Tap **All verbs** to return to the list. You can also highlight a verb on the card before opening **Verbs** if your browser allows text selection.
 
+- Complete expressions get a meaning label. **帰らなくてはいけない** means “must go home”, **帰ってはいけない** means “must not go home”, **帰らなくてもいい** means “don’t have to go home” and **帰ってもいい** means “OK to go home”.
+- The picker also recognizes common spoken forms such as **しなきゃいけない** and **飲んじゃダメ**. Short endings like **なきゃ** or **ないと** can express a condition or imply an obligation. The popup explains both possibilities. When selecting **しなければいけないと**, the final **と** stays outside the underlined verb.
 - The script checks visible lines even when Migaku tags only one word. It uses a local list of kanji verbs and kanji or katakana する compounds and can use Migaku’s dictionary tags to resolve ambiguous forms. If nothing matches, it can also ask Migaku’s Japanese parser for untagged lines.
 - It recognizes plain verbs in sentences, negative forms, verb chains, and contractions such as 〜てる, 〜てて, 〜ちゃう and 〜じまう. The automatic scan skips standalone dictionary headwords and requires an exclamation mark for commands like **出せ！**. You can check **出せ** by selecting it directly. Kana-only verbs, rare spellings and unclear boundaries can be missed.
 - The labels describe the form. For example, られる gets a short note because its meaning depends on context. The script skips uncertain matches. Accuracy on live cards has not been measured.

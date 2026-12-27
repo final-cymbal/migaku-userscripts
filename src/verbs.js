@@ -48,9 +48,61 @@ function verbForms() {
     for (const [end,tags] of polite) auxiliaries.push([prefix+end,label+'|'+tags]);
   }
   for (const [end,tags] of negative) {
-    auxiliaries.push(['い'+end,'ている|'+tags],[end,'ている (short)|'+tags],['こ'+end,'てくる|'+tags]);
+    auxiliaries.push(['い'+end,'ている|'+tags],[end,'ている (short)|'+tags],
+      ['こ'+end,'てくる|'+tags],['おか'+end,'ておく|'+tags]);
   }
   for (const [end,tags] of desire) auxiliaries.push(['み'+end,'てみる|'+tags]);
+
+  // Match the whole construction before interpreting either negative.
+  // なくてはいけない and てはいけない have opposite meanings.
+  const restriction=/^(?:(?:いけ|なら)(?:(?:ない|なかった)(?:です)?|ぬ|ん)|(?:いけ|なり)ません(?:でした)?|いかん|(?:だめ|ダメ|駄目)(?:だ|です|だった|でした)?)$/u;
+  const permission=/^(?:(?:いい|良い|よかった|良かった|かまわない|かまわなかった)(?:です)?|かまいません(?:でした)?|大丈夫(?:だ|です|だった|でした)?)$/u;
+  function meaning(label,link,end) {
+    const polite=/(?:です|でした|ません)$/u.test(end);
+    const past=/(?:かった(?:です)?|だった|でした)$/u.test(end);
+    return label+'|'+link+' + '+end+(polite?'|Polite':'')+(past?'|Past':'');
+  }
+  function obligation(end,suru=false) {
+    const must=end.match(/^(なければ|なくては|ないと|なきゃ|なくちゃ|なけりゃ)(.+)$/u);
+    if (must && restriction.test(must[2])) return meaning('Must',must[1],must[2]);
+    if (!suru && /^ねばな(?:ら(?:ない|なかった|ぬ|ん)|りません(?:でした)?)$/u.test(end))
+      return meaning('Must','ねば',end.slice(2));
+    const optional=end.match(/^(なくても?|ないでも?|なくたって)(.+)$/u);
+    if (optional && permission.test(optional[2]) &&
+        (optional[1].endsWith('も') || !/^(?:よ|良)かった/u.test(optional[2])))
+      return meaning("Don't have to",optional[1],optional[2]);
+    if (/^ないで(?:ください|下さい)$/u.test(end)) return 'Negative|Request';
+    // The short forms can also be literal conditions. Do not assume a duty.
+    if (/^(?:なきゃ|なくちゃ|なけりゃ)$/u.test(end)) return 'Conditional (short)|'+end;
+  }
+  function modal(surface,neg,te,suru) {
+    if (surface.startsWith(neg)) {
+      const result=obligation(surface.slice(neg.length),suru);
+      if (result) return result;
+    }
+    if (suru && surface.startsWith(neg.slice(0,-1)+'せねば'))
+      return obligation(surface.slice(neg.length));
+    if (!surface.startsWith(te.slice(0,-1))) return;
+    const link=te.at(-1), short=link==='で'?'じゃ':'ちゃ';
+    const tail=surface.slice(te.length-1);
+    for (const join of [link+'は',short]) {
+      if (tail.startsWith(join) && restriction.test(tail.slice(2)))
+        return meaning('Must not',join,tail.slice(2));
+    }
+    if (!surface.startsWith(te)) return;
+    const rest=surface.slice(te.length);
+    const mo=rest.startsWith('も');
+    const end=mo ? rest.slice(1) : rest;
+    // てよかった often means “glad I did”, with no permission involved.
+    if (permission.test(end) && (mo || !/^(?:よ|良)かった/u.test(end)))
+      return meaning('OK to',link+(mo?'も':''),end);
+    // Keep the auxiliary visible in longer forms such as ておかないといけない.
+    for (const [prefix,tag] of [['おか','ておく'],['い','ている'],['しまわ','てしまう'],['こ','てくる'],['いか','ていく']]) {
+      if (!rest.startsWith(prefix)) continue;
+      const result=obligation(rest.slice(prefix.length));
+      if (result) return 'て-form|'+tag+'|'+result;
+    }
+  }
 
   function base(lemma, pos) {
     if (!/^[\p{Unified_Ideograph}々ぁ-ゖァ-ヺー]{2,30}$/u.test(lemma)) return;
@@ -100,6 +152,10 @@ function verbForms() {
     function inflect(stem,neg,te) {
       const past=te.slice(0,-1)+(te.endsWith('で')?'だ':'た');
       if (surface===te) return 'て-form';
+      if (surface.length>=neg.length+3) {
+        const result=modal(surface,neg,te,lemma.endsWith('する') && neg===parts[1]);
+        if (result) return result;
+      }
       // ちゃう / ちまう follow て. Their voiced counterparts follow で.
       const contracted = te.endsWith('で') ? ['じゃ','じま'] : ['ちゃ','ちま'];
       for (const prefix of contracted) {
@@ -234,7 +290,7 @@ function verbLexicon() {
   return /* verb lexicon */;
 }
 
-function verbMatches(lines,table='',exact=false) {
+function verbMatches(lines,table='',exact=false,onMatch) {
   const match=verbForms(), results=[], seen=new Set(), cache=new Map();
   function entries(ch) {
     if (cache.has(ch)) return cache.get(ch);
@@ -252,17 +308,17 @@ function verbMatches(lines,table='',exact=false) {
   }
   // Accept a complete form before a known sentence tail. Do not retry
   // arbitrary shorter prefixes (e.g. 食べた inside 食べたくなる).
-  const final=/^(?:のなら|まで(?:だ|です)?|(?:ん|の)(?:だ|です|だろう?|でしょう?|だった|じゃない)(?:よね|よ|ね|か|けど|な)?|のに|ので|けど|けれども?|から|ばかり(?:で|だ|です)?|よね|かな|よ|ね|か|な|ぞ|さ|の|と)$/u;
+  const final=/^(?:のなら|まで(?:だ|です)?|(?:ん|の)(?:だ|です|だろう?|でしょう?|だった|じゃない)(?:よね|よ|ね|か|けど|けれども?|な)?|のに|ので|けど|けれども?|から|ばかり(?:で|だ|です)?|よね|かな|よ|ね|か|な|ぞ|さ|し|の|と)$/u;
   function candidate(text,start,lemma,pos,stem) {
     const offset=start+stem.length;
-    const tail=text.slice(offset).match(/^[ぁ-ゖー]+/u)?.[0];
+    const tail=text.slice(offset).match(/^[ぁ-ゖー]+(?:(?:ダメ|駄目|良い|良かった|大丈夫|下さい)[ぁ-ゖー]*)?/u)?.[0];
     if (!tail || tail.length>40) return;
     const next=text.slice(offset+tail.length);
     if (next && !/^[\s、。！？!?…ァ-ヺ.,「」『』（）()〜～\p{Unified_Ideograph}]/u.test(next)) return;
     const full=stem+tail;
     for (let n=full.length; n>stem.length; n--) {
       const ending=full.slice(n);
-      if (exact && ending) break;
+      if (exact && ending && ending!=='と') break;
       const adverb=/^\p{Unified_Ideograph}/u.test(next) && /^(?:よく|もう|また|すぐ|まだ|あまり|どう)$/.test(ending);
       if (ending && !adverb && !final.test(ending)) continue;
       const surface=full.slice(0,n);
@@ -271,12 +327,16 @@ function verbMatches(lines,table='',exact=false) {
       if (tags.at(-1)==='て-form' && ending && !adverb && !/^(?:よ|ね|よね|さ)$/.test(ending)) continue;
       if (!exact && tags[0]==='Plain' && text.trim()===surface) continue;
       if (!exact && tags[0]==='Imperative' && (ending || !/^[！!]/u.test(next))) continue;
-      if (exact && surface!==text) continue;
+      // A selected と after a complete construction can introduce a quote.
+      // Keep it outside the verb and never trim other unrecognized endings.
+      if (exact && surface!==text && !(text===surface+'と' &&
+          tags.some(t=>['Must','Must not',"Don't have to",'OK to','Negative'].includes(t)))) continue;
       return {lemma,surface,tags};
     }
   }
 
-  for (const {text,tokens} of lines) {
+  for (const line of lines) {
+    const {text,tokens}=line;
     const anchors=new Map(tokens.map(t=>[t.start,t]));
     for (let start=0; start<text.length && (!exact || start===0); start++) {
       const ch=text[start], token=anchors.get(start), options=new Map();
@@ -289,13 +349,17 @@ function verbMatches(lines,table='',exact=false) {
       // rather than reporting its final verb as an independent word.
       const left=text[start-1] || '';
       const boundary=!left || !/[ぁ-ゖ]/u.test(left) || /[をはがにもへとのでてくどず]/u.test(left) ||
-        /(?:どう|こう|もう|そう|あまり|やはり|やっぱり|から|なら|まで|まだ|また|より|かなり|しっかり|ゆっくり|っきり)$/.test(text.slice(0,start));
+        /(?:どう|こう|もう|そう|あまり|やはり|やっぱり|から|なら|まで|まだ|また|より|ずつ|かなり|しっかり|ゆっくり|っきり)$/.test(text.slice(0,start));
       if ((boundary || token) && /[\p{Unified_Ideograph}ァ-ヺ]/u.test(ch) &&
           !(!token && /[ァ-ヺー]/u.test(ch) && /[ァ-ヺー]/u.test(left))) {
         for (const entry of entries(ch)) add(entry);
-      } else if (exact || (ch==='す' && left==='を' && text.startsWith('する',start))) {
+      } else if (exact || (ch==='す' && left==='を' && text.startsWith('する',start)) ||
+          (boundary && (ch==='し' || ch==='せ') &&
+           /^(?:し(?:なければ|ないと|なくて|なきゃ|なくちゃ|ては|ても|ちゃ|ておか)|せねば)/u.test(text.slice(start)))) {
         add({lemma:'する',pos:'vs',stem:''});
       }
+      if (boundary && ch==='や' && /^やらな(?:ければ|いと|くて|きゃ|くちゃ)/u.test(text.slice(start)))
+        add({lemma:'やる',pos:'v5r',stem:'や'});
       if (text.startsWith('でき',start) && (exact || (boundary && text.startsWith('できな',start)))) {
         add({lemma:'できる',pos:'v1',stem:'でき'});
       }
@@ -331,12 +395,13 @@ function verbMatches(lines,table='',exact=false) {
       if (!exact && !anchored && /^(?:初めて|極めて|改めて|果たして|決して|敢えて|従って|至って|去る|思い切って|次いで|戦いで|於ける)$/.test(item.surface)) continue;
       if (!exact && !anchored && /^(?:振る舞|至る所|反し|反す)/.test(item.surface+after)) continue;
       if (!anchored && /なで$/.test(before) && /^(?:下ろ|上げ)/.test(item.surface)) continue;
+      // Mark every occurrence, even when the list shows its breakdown only once.
+      onMatch?.(line,start,start+item.surface.length);
       start+=item.surface.length-1;
       const key=item.lemma+'|'+item.surface;
-      if (seen.has(key)) continue;
+      if (results.length>=12 || seen.has(key)) continue;
       seen.add(key);
       results.push({...item,before,after});
-      if (results.length===12) return results;
     }
   }
   return results;
@@ -350,7 +415,7 @@ function renderVerbs(body,results) {
     // A た-form before a noun can describe a state, e.g. 困った子供.
     const modifies=tags.at(-1)==='Past' && /^[\p{Unified_Ideograph}ァ-ヺ]/u.test(after);
     const labels=tags.map(tag=>tag==='Plain' ? 'Dictionary form' : tag==='Past' && modifies ? 'た-form' : tag);
-    if (labels[0]==='て-form' && labels.at(-1)==='て-form') labels.shift();
+    if (labels.length>1 && labels[0]==='て-form' && labels.at(-1)==='て-form') labels.shift();
     for (const label of labels) forms.append(createElement('span','',label));
     const sentence=createElement('div','example');
     sentence.lang='ja';
@@ -374,7 +439,13 @@ function renderVerbs(body,results) {
       row.append(createElement('small','','ている can describe an ongoing action, a resulting state or a habit.'));
     }
     if (tags.includes('てみる')) row.append(createElement('small','','てみる means trying an action to see what happens.'));
-    if (tags.includes('ておく')) row.append(createElement('small','','ておく can mean doing something in advance or leaving it that way.'));
+    if (tags.includes('ておく')) row.append(createElement('small','','ておく can mean doing something in advance or keeping it that way.'));
+    if (tags.includes('Conditional (short)')) {
+      row.append(createElement('small','','Short for “if … doesn’t”. At the end of a sentence this often means “have to …”.'));
+    }
+    if (surface.endsWith('ない') && tags.includes('Negative') && after.startsWith('と')) {
+      row.append(createElement('small','','ないと can mean “if … doesn’t” or imply “have to …” when the rest is left out. と can also mark a quote.'));
+    }
     if (tags.includes('も + する')) row.append(createElement('small','','Stem + もしない · “doesn’t even …”'));
     if (tags.includes('ても')) row.append(createElement('small','','なくても means “even if … doesn’t” or “without …”.'));
     if (tags.includes('てくる')) row.append(createElement('small','','てくる can indicate movement toward the speaker or a change up to a point in time.'));
@@ -410,17 +481,18 @@ function verbPicker({dialog,body,status,choices,button,lines,table,selected,vali
   reset.className='verbReset';
   const prompt='Tap the first and last characters of a verb.';
   let first, pending, marked=[];
-  const automatic=verbMatches(lines,table);
   const cells=new Map();
 
   // Two taps also work where Safari or Migaku prevents native selection.
   for (const line of lines) {
     const row=createElement('div');
+    line.buttons=[];
     let index=0;
     for (const char of line.text) {
       if (/^[\p{Unified_Ideograph}々ぁ-ゖァ-ヺー]$/u.test(char)) {
         const cell=createElement('button','',char);
         cell.type='button';
+        line.buttons[index]=cell;
         cells.set(cell,{line,index});
         row.append(cell);
       } else row.append(char);
@@ -429,15 +501,21 @@ function verbPicker({dialog,body,status,choices,button,lines,table,selected,vali
     textBox.append(row);
   }
   textBox.hidden=!cells.size;
+  function underline(line,start,end) {
+    for (let i=start;i<end;i++) {
+      line.buttons[i]?.setAttribute('data-verb',i===start ? 'start' : i===end-1 ? 'end' : '');
+    }
+  }
+  const automatic=verbMatches(lines,table,false,underline);
   function highlight(line,start,end) {
     for (const cell of marked) cell.removeAttribute('data-mark');
     marked=[];
     if (!line) return;
-    for (const [cell,point] of cells) {
-      if (point.line===line && point.index>=start && point.index<end) {
-        cell.setAttribute('data-mark','');
-        marked.push(cell);
-      }
+    for (let i=start;i<end;i++) {
+      const cell=line.buttons[i];
+      if (!cell) continue;
+      cell.setAttribute('data-mark','');
+      marked.push(cell);
     }
   }
   function cancel() {
@@ -465,7 +543,7 @@ function verbPicker({dialog,body,status,choices,button,lines,table,selected,vali
       const parsed=await parse(plain.map(l=>l.text));
       if (!parsed) return;
       plain.forEach((line,i)=>{ line.tokens=parsed[i] || []; });
-      automatic.push(...verbMatches(lines,table));
+      automatic.push(...verbMatches(lines,table,false,underline));
     }
     if (!automatic.length) status.textContent=cells.size ? 'No clear verbs. Tap the first and last characters.' : 'No visible Japanese text on this side.';
     renderVerbs(body,automatic);
@@ -496,7 +574,7 @@ function verbPicker({dialog,body,status,choices,button,lines,table,selected,vali
       return;
     }
     status.textContent='Tap two characters to check another verb.';
-    renderVerbs(body,[{...matches[0],before:line.text.slice(0,start),after:line.text.slice(end)}]);
+    renderVerbs(body,[{...matches[0],before:line.text.slice(0,start),after:line.text.slice(start+matches[0].surface.length)}]);
   }
   textBox.onclick=event=>{
     const point=cells.get(event.target);

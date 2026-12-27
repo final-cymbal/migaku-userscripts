@@ -31,7 +31,9 @@ for match in re.compile(rb'[^\0]+').finditer(data, len(data) - size):
     elif f[5] == '終止形-一般' and re.fullmatch('[一-龯][一-龯ぁ-ん々]*[うくぐすつぬぶむる]', word):
         # Keep standard okurigana, including alternate kanji with the same
         # inflection. Discard derived potentials, abbreviations and old spellings.
-        if re.sub('[一-龯々]+', '#', word) != re.sub('[一-龯々]+', '#', f[7]):
+        # UniDic groups 抑える with 押さえる despite the different okurigana.
+        alternate = word == f[7].replace('押さえ', '抑え') and f[6] == f[11]
+        if not alternate and re.sub('[一-龯々]+', '#', word) != re.sub('[一-龯々]+', '#', f[7]):
             continue
         if f[4].startswith('五段'):
             entries[word].add('g')

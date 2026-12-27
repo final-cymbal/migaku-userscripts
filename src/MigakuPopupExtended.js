@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.11.0
+// @version      0.12.0
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.meta.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
@@ -1787,6 +1787,12 @@
         font:18px/1.8 system-ui,sans-serif;overflow-wrap:anywhere;-webkit-user-select:none;user-select:none}
       #choices .verbText button{border:0;border-radius:5px;padding:0 2px;min-width:1.26em;
         min-height:34px;background:transparent;color:inherit;font:inherit;vertical-align:baseline}
+      #choices .verbText button[data-verb]{position:relative}
+      #choices .verbText button[data-verb]::after{content:"";position:absolute;bottom:2px;left:0;right:0;
+        height:2px;background:#ff96bd;pointer-events:none}
+      #choices .verbText button[data-verb=start]::after{left:2px}
+      #choices .verbText button[data-verb=end]::after{right:2px}
+      #choices .verbText button[data-verb][data-mark]::after{background:#81286a}
       #choices .verbText button[data-mark]{color:#24152f;background:#ffbdda}
       #choices .verbText button:focus-visible{outline:2px solid #e8abef;outline-offset:-2px}
       @media(hover:hover){#choices .verbText button:not([data-mark]):hover{background:#454276}}
