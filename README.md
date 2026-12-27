@@ -76,15 +76,16 @@ The estimate assumes you clear today's remaining cards and overdue work, then st
 
 ### Japanese Study shortcuts on desktop and iPhone
 
-Update **MigakuPopupExtended** to 0.9.0 or later and reload Study. The shortcuts work directly on review cards, including when the dictionary popup or the separate Mobile appearance script is off.
+Update **MigakuPopupExtended** to 0.10.0 or later and reload Study. The shortcuts work directly on review cards, including when the dictionary popup or the separate Mobile appearance script is off.
 
 From **MigakuPopupExtended 0.8.5**, the **Try Again** label stays hidden until you reveal the answer on custom and Academy review cards. **New** stays visible. Grading and scheduling are unchanged.
 
-Tap **Verbs** to see a copy of the visible sentence with the matching form underlined. The dictionary form and small labels appear above it. For example, 食べていました shows **食べる** with **て-form**, **ている**, **Polite** and **Past**. The popup leaves the original card untouched.
+Tap **Verbs** to scan the visible Japanese text. Each result shows the dictionary form, labels and an underlined example. Short forms also show their longer equivalent, such as **読んじゃった → 読んでしまった**. The original card stays untouched.
 
-- The script checks whether a supported conjugation of Migaku’s dictionary entry matches the visible text. It can handle endings split across tokens. Plain text needs a matching token sequence from Migaku’s Japanese parser.
-- The labels describe the form. For example, られる gets a short note because its meaning depends on context. The script skips unknown endings, unclear verb classes and uninflected dictionary forms. It can miss slang, longer chains and verbs in the middle of a sentence.
-- This runs only when tapped. There is no external AI call, card edit or grading action. Results depend on Migaku’s dictionary entries and token boundaries. Accuracy on live cards has not been measured.
+- The script checks visible lines even when Migaku tags only one word. It uses a local list of kanji verbs and する compounds and can use Migaku’s dictionary tags to resolve ambiguous forms. If nothing matches, it can also ask Migaku’s Japanese parser for untagged lines.
+- It recognizes plain verbs in sentences, negative forms, verb chains, and contractions such as 〜てる, 〜てて, 〜ちゃう and 〜じまう. A standalone dictionary headword is skipped. Kana-only verbs, rare spellings and unclear boundaries can be missed.
+- The labels describe the form. For example, られる gets a short note because its meaning depends on context. The script skips uncertain matches. Accuracy on live cards has not been measured.
+- The compressed verb list is unpacked once, on first use. The lookup runs on demand and uses no external AI service. It never writes to the card, tracking list or schedule.
 
 The numbers follow the visible side of the card and refresh when you reveal the answer or move to the next card.
 
@@ -217,6 +218,8 @@ The preview requires the script to run at document start. If the normal warning 
 ## Maintenance
 
 Edit the standalone sources in [src](src/), the shared picker in [tools/tracking.js](tools/tracking.js) and the responsive dashboard in [tools/stats-mobile.css](tools/stats-mobile.css). The Custom Stats fork is built from the pinned upstream script by [tools/build.py](tools/build.py). Bump the relevant source version there or in the affected script. Changes to the shared picker require a bump for both Card Badge and PopupExtended.
+
+PopupExtended bundles a compact verb list derived from UniDic 2.1.2 via [unidic-lite 1.0.8](https://pypi.org/project/unidic-lite/1.0.8/), copyright the UniDic Consortium ([BSD notice](src/UniDic-BSD.txt)). Normal builds use the checked-in [verb list](src/verb-lexicon.txt). To regenerate it, download the source archive from PyPI and run `python3 tools/verb_lexicon.py unidic-lite-1.0.8.tar.gz`. The generator checks the archive hash.
 
 Run these commands from the repository root with Python 3 and a current Node.js installation.
 

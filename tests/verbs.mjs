@@ -5,9 +5,15 @@ const code=readFileSync(new URL('../MigakuPopupExtended.user.js',import.meta.url
 const start=code.indexOf('function verbForms()');
 const end=code.indexOf('function renderVerbs(',start);
 assert.ok(start>0 && end>start);
-const {match,run}=new Function(code.slice(start,end)+';return {match:verbForms(),run:verbMatches}')();
+const {match,run,load}=new Function(code.slice(start,end)+';return {match:verbForms(),run:verbMatches,load:verbLexicon}')();
 
 const cases=[
+  ['食べる','食べる','Plain'],['話す','話してて','て-form|ている (short)|て-form'],
+  ['聞く','聞きもしない','Stem|も + する|Negative'],['見る','見もしなかった','Stem|も + する|Negative|Past'],
+  ['飛ぶ','飛んじまう','て-form|てしまう (short)'],['行く','行っちまった','て-form|てしまう (short)|Past'],
+  ['食べる','食べちゃった','て-form|てしまう (short)|Past'],['読む','読んじゃった','て-form|てしまう (short)|Past'],
+  ['越す','越してきた','て-form|てくる|Past'],['切る','切らなくても','Negative|て-form|ても'],
+  ['出来る','出来なかった','Negative|Past','v1'],
   ['見る','見たいです','Want to|Polite'],['読む','読みたくなかったです','Want to|Negative|Past|Polite'],
   ['聞く','聞いていないです','て-form|ている|Negative|Polite'],
   ['買う','買った','Past'],['買う','買わない','Negative'],['待つ','待って','て-form'],
@@ -39,8 +45,8 @@ for (const [lemma,surface,tags,pos='verb'] of cases) {
   assert.deepEqual(match(lemma,pos,surface),tags.split('|'),surface);
 }
 const reject=[
-  ['食べる','食べる'],['食べる','食べ'],['食べる','食べたく'],['食べる','食べちゃった'],
-  ['食べる','食べれる'],['読む','読めた'],['読む','読まされた'],['読む','読んじゃった'],
+  ['食べる','食べ'],['食べる','食べたく'],['食べる','食べじゃった'],
+  ['食べる','食べれる'],['読む','読めた'],['読む','読まされた'],['読む','読んちゃった'],
   ['見る','見たそう'],['見る','見っちゃった'],['行く','行いた'],['書く','書った'],
   ['来る','来った'],['来る','来た','v5r'],['する','すった'],['切る','切た'],
   ['読む','詠んだ'],['売る','売った',''],['入る','入れた'],['食べる','食べた','noun'],
@@ -68,3 +74,36 @@ for(const text of ['食べたくなる','食べておいたり','食べてんだ
 }
 assert.deepEqual(run([line('食べ',['食べ','食べる']),line('ていた。'),line('食べた。')]),[]);
 console.log('Verb tests passed:',cases.length,'forms,',reject.length,'rejections, plus split tokens and boundaries.');
+
+// Exercise the released compressed dictionary without any parser output.
+// These are full lines, not pre-segmented dictionary lookups.
+const table=await load();
+assert.equal(table,'\n'+readFileSync(new URL('../src/verb-lexicon.txt',import.meta.url),'utf8'));
+const examples=[
+  ['彼は反抗するばかりで、私の言う事も聞きもしない。困った人だ。','反抗する 言う 聞きもしない 困った'],
+  ['表情が変わらなくてよく分からない人だ。','変わらなくて 分からない'],
+  ['風で家が飛んじまうよ～。','飛んじまう'],
+  ['波乗ると、気分が下がって聞こえるんだよ。','下がって 聞こえる'],
+  ['電車乗ると、音が聞こえるんだよ。','乗る 聞こえる'],
+  ['川を研究しててさ、それで隣に越してきた感じ','研究してて 越してきた'],
+  ['集中して漢字の勉強をする','集中して する'],
+  ['先輩はどう思ってるんだろ…','思ってる'],
+  ['紙を切らなくても、空気が抜けるの','切らなくても 抜ける'],
+  ['野菜が食べられる。','食べられる'],
+  ['店が出来た。','出来た'],
+  ['初めての店。嫌いじゃないけど好きでもない。',''],
+  ['行った。',''], // also 行う. Without a trusted lemma, abstain.
+  ['聞き取れない。食べたくなる。読んだXYZ。',''],
+  ['食べる','']
+];
+for (const [text,expected] of examples) {
+  const values=expected ? expected.split(' ') : [];
+  assert.deepEqual(run([line(text)],table).map(v=>v.surface),values,text);
+  assert.deepEqual(run([line('人は'+text,['人','人','noun'])],table).map(v=>v.surface),
+    text==='食べる'?['食べる']:values,text);
+}
+assert.equal(run([line('行った。',['行っ','行く'])],table)[0].lemma,'行く');
+assert.deepEqual(run([line('食べた。',['食べた','食べる','noun'])],table),[]);
+assert.equal(run([line('研究しててさ',['研究','研究','noun'],['し','する'])],table)[0].lemma,'研究する');
+assert.equal(run([line('聞きもしない',['聞き','聞き','noun'],['し','する'])],table)[0].lemma,'聞く');
+console.log('Full-line tests passed with missing and partial Migaku tags.');

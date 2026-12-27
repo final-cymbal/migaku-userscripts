@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.9.0
+// @version      0.10.0
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.meta.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
@@ -1988,7 +1988,11 @@
       status.textContent='Reading this card…';
       dialog.showModal();
       if (verbs) {
+        const table=await verbLexicon();
+        if (!valid()) return;
         const lines=visibleVerbLines(current);
+        const matches=verbMatches(lines,table);
+        if (matches.length) return renderVerbs(body,status,matches);
         const plain=lines.filter(line=>!line.tokens.length);
         if (plain.length) {
           const controller=new AbortController();
@@ -1997,7 +2001,7 @@
           if (!valid()) return;
           plain.forEach((line,i)=>{ line.tokens=result.lines?.[i] || []; });
         }
-        if (valid()) renderVerbs(body,status,verbMatches(lines));
+        if (valid()) renderVerbs(body,status,verbMatches(lines,table));
         return;
       }
       const result = await readWords({track});

@@ -21,6 +21,11 @@ def source(label):
             raise ValueError(f'Unexpected {path} marker in {label}')
         if needed:
             helper = (root / path).read_text(encoding='utf-8').rstrip()
+            if path == 'src/verbs.js':
+                table = (root / 'src/verb-lexicon.txt').read_bytes()
+                assert helper.count('/* verb lexicon */') == 1
+                helper = helper.replace('/* verb lexicon */', encode(table))
+                helper += '\n/* UniDic 2.1.2 verb data via unidic-lite 1.0.8\n' + unidic_license + '\n*/'
             code = code.replace(marker, textwrap.indent(helper, '  '))
     return code
 
@@ -239,6 +244,7 @@ src=src[:src.rindex('})();')]+'''\n  /* sql.js 1.13.0, dist/sql-wasm.min.js and 
 # One identity and one pair of URLs per script. Older Tampermonkey installations
 # may pin the original URLs, so keep publishing identical files under ios/.
 url = 'https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/'
+unidic_license = (root / 'src/UniDic-BSD.txt').read_text(encoding='utf-8').strip()
 scripts = [
     ('Migaku-Card-Badge',src),
     ('Migaku-Custom-Stats',portable_stats),
@@ -260,7 +266,7 @@ https://github.com/SebastianGuadalupe/MigakuStats
 Source, build scripts and pinned library inputs
 https://github.com/final-cymbal/migaku-userscripts
 
-""" + lic + '\n').encode('utf-8')
+""" + lic + '\n\nPopupExtended verb data from UniDic 2.1.2 via unidic-lite 1.0.8\n' + unidic_license + '\n').encode('utf-8')
 (root / 'THIRD-PARTY-NOTICES.txt').write_bytes(third_party)
 
 with zipfile.ZipFile(root/'Migaku-iPhone-Update.zip','w') as archive:

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Start from a Migaku dictionary entry. Never infer a lemma from an ending.
+// Check a complete inflection against a known dictionary entry.
 // The small lists cover common verbs when a token has no detailed class tag.
 function verbForms() {
   const ichidan = new Set(('食べる 見る 見せる 見つける 見える 聞こえる 教える 覚える 忘れる 考える 感じる 信じる ' +
@@ -24,7 +24,7 @@ function verbForms() {
   ];
   const negative = [
     ['ない','Negative'],['なかった','Negative|Past'],['なくて','Negative|て-form'],
-    ['ないで','Negative|ないで'],['なければ','Negative|Conditional ば'],
+    ['なくても','Negative|て-form|ても'],['ないで','Negative|ないで'],['なければ','Negative|Conditional ば'],
     ['なかったら','Negative|Conditional たら']
   ];
   const desire = [['たい','Want to'],['たかった','Want to|Past'],['たくない','Want to|Negative'],
@@ -37,15 +37,19 @@ function verbForms() {
   }
   const auxiliaries = [
     ['いる','ている'],['いた','ている|Past'],['いて','ている|て-form'],['いれば','ている|Conditional ば'],
+    ['て','ている (short)|て-form'],['くる','てくる'],['きた','てくる|Past'],
+    ['きて','てくる|て-form'],['いく','ていく'],['いった','ていく|Past'],
     ['る','ている (short)'],['た','ている (short)|Past'],['ください','Request'],
     ['しまう','てしまう'],['しまった','てしまう|Past'],['しまって','てしまう|て-form'],
     ['おく','ておく'],['おいた','ておく|Past'],['おいて','ておく|て-form'],
     ['みる','てみる'],['みた','てみる|Past'],['みて','てみる|て-form']
   ];
-  for (const [prefix,label] of [['い','ている'],['しまい','てしまう'],['おき','ておく'],['み','てみる']]) {
+  for (const [prefix,label] of [['い','ている'],['','ている (short)'],['き','てくる'],['いき','ていく'],['しまい','てしまう'],['おき','ておく'],['み','てみる']]) {
     for (const [end,tags] of polite) auxiliaries.push([prefix+end,label+'|'+tags]);
   }
-  for (const [end,tags] of negative) auxiliaries.push(['い'+end,'ている|'+tags]);
+  for (const [end,tags] of negative) {
+    auxiliaries.push(['い'+end,'ている|'+tags],[end,'ている (short)|'+tags],['こ'+end,'てくる|'+tags]);
+  }
   for (const [end,tags] of desire) auxiliaries.push(['み'+end,'てみる|'+tags]);
 
   function base(lemma, pos) {
@@ -57,7 +61,7 @@ function verbForms() {
     if (/(?:^|,)\s*(?:noun|名詞|adjective|形容詞|助詞|助動詞)/.test(tag)) return;
     if ((/^vk/.test(tag) && !['くる','来る'].includes(lemma)) ||
         (/^vs/.test(tag) && !lemma.endsWith('する')) ||
-        (/^v[15]|[一五]段/.test(tag) && /(?:する|来る|^くる)$/.test(lemma))) return;
+        (/^v[15]|[一五]段/.test(tag) && /(?:する|^来る|^くる)$/.test(lemma))) return;
     const known=ichidan.has(lemma) || godanRu.has(lemma);
     if (!tag && !known && !/^(?:行く|来る|する|聞く|書く|歩く|泳ぐ|遊ぶ|読む|飲む|思う|言う|買う|会う|使う|話す|待つ|持つ|死ぬ)$/.test(lemma)) return;
     // stem, negative stem, te-form, volitional, conditional, causative, (ra)reru
@@ -89,12 +93,23 @@ function verbForms() {
 
   return function match(lemma, pos, surface) {
     const parts=base(lemma,pos);
-    if (!parts || surface===lemma) return;
+    if (!parts) return;
+    if (surface===lemma) return ['Plain'];
     const [stem,neg,te,volitional,conditional,cause,voice]=parts;
     // Check the entire candidate. No longest-prefix fallback on an unfamiliar ending.
     function inflect(stem,neg,te) {
       const past=te.slice(0,-1)+(te.endsWith('で')?'だ':'た');
       if (surface===te) return 'て-form';
+      // ちゃう / ちまう follow て. Their voiced counterparts follow で.
+      const contracted = te.endsWith('で') ? ['じゃ','じま'] : ['ちゃ','ちま'];
+      for (const prefix of contracted) {
+        const short=te.slice(0,-1)+prefix;
+        if (!surface.startsWith(short)) continue;
+        const suffix=surface.slice(short.length);
+        if (suffix==='う') return 'て-form|てしまう (short)';
+        if (suffix==='った') return 'て-form|てしまう (short)|Past';
+        if (suffix==='って') return 'て-form|てしまう (short)|て-form';
+      }
       if (surface===past) return 'Past';
       if (surface===past+'ら') return 'たら-form';
       if (surface===past+'り') return 'たり-form';
@@ -103,6 +118,11 @@ function verbForms() {
         const found=table.find(([end])=>surface===start+end);
         if (found) return (table===auxiliaries ? 'て-form|' : '')+found[1];
       }
+    }
+    if (!lemma.endsWith('する') && surface.startsWith(stem+'もし')) {
+      const ending=surface.slice(stem.length+2);
+      const emphatic=[...negative,...polite].find(([s,tags])=>s===ending && tags.includes('Negative'));
+      if (emphatic) return ['Stem','も + する',...emphatic[1].split('|')];
     }
     if (surface===volitional) return ['Volitional'];
     if (surface===conditional) return ['Conditional ば'];
@@ -149,14 +169,25 @@ function visibleVerbLines(root) {
     if (node.matches('br,button,[hidden],[aria-hidden=true],input,textarea,select')) { line=null; return; }
     const style=getComputedStyle(node);
     if (style.display==='none' || style.visibility!=='visible' || style.opacity==='0') { line=null; return; }
-    const block=/^(block|flex|grid|list-item|table-cell)$/.test(style.display);
-    if (block) line=null;
     const token=node.hasAttribute('data-mgk-term') ? node : owner;
+    const block=!token && /^(block|flex|grid|list-item|table-cell)$/.test(style.display);
+    if (block) line=null;
     for (const child of node.childNodes) walk(child,token);
     if (block) line=null;
   }
   walk(root);
-  return lines.slice(0,24).filter(l=>l.text.length<=500 && /[ぁ-ゖ]/.test(l.text));
+  return lines.slice(0,24).filter(l=>l.text.length<=500 && /[ぁ-ゖ]/.test(l.text)).map(line=>{
+    // Plain-text cards can also contain Migaku's inline kanji[reading].
+    const ruby=/(?<=\p{Unified_Ideograph})\[[ぁ-ゖァ-ヺー]+\]/gu;
+    if (line.text.includes('[')) {
+      for (const token of line.tokens) {
+        token.start=line.text.slice(0,token.start).replace(ruby,'').length;
+        token.end=line.text.slice(0,token.end).replace(ruby,'').length;
+      }
+      line.text=line.text.replace(ruby,'');
+    }
+    return line;
+  });
 }
 
 // Plain-text fields sometimes have no rendered tokens. Ask the same local
@@ -192,37 +223,109 @@ async function parseVerbLines(channel) {
   } catch { reply([]); }
 }
 
-function verbMatches(lines) {
-  const match=verbForms(), results=[], seen=new Set();
+// The generated table is a single string, indexed by initial kanji. Only
+// unpack the rows needed by this card. No network requests or startup work.
+let verbTable;
+async function verbLexicon() {
+  if (verbTable) return verbTable;
+  try {
+    const bytes=Uint8Array.from(atob(/* verb lexicon */),c=>c.charCodeAt(0));
+    const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    verbTable='\n'+await new Response(stream).text();
+    return verbTable;
+  } catch { return ''; } // Older browsers can still use rendered entries.
+}
+
+function verbMatches(lines,table='') {
+  const match=verbForms(), results=[], seen=new Set(), cache=new Map();
+  function entries(ch) {
+    if (cache.has(ch)) return cache.get(ch);
+    const start=table.indexOf('\n'+ch+' ');
+    if (start<0) return [];
+    const row=table.slice(start+3,table.indexOf('\n',start+3));
+    const pos={s:'vs',g:'v5',i:'v1',k:'vk'};
+    const items=row.split(' ').map(item=>{
+      const kind=item[0], root=ch+item.slice(1);
+      const lemma=kind==='s' ? root+'する' : kind==='i' ? root+'る' : root;
+      return {lemma,pos:pos[kind],stem:kind==='g' || kind==='k' ? root.slice(0,-1) : root};
+    });
+    cache.set(ch,items);
+    return items;
+  }
+  // Accept a complete form before a known sentence tail. Do not retry
+  // arbitrary shorter prefixes (e.g. 食べた inside 食べたくなる).
+  const final=/^(?:(?:ん|の)(?:だ|です|だろう?|でしょう?|だった|じゃない)(?:よね|よ|ね|か|けど|な)?|のに|ので|けど|けれども?|から|ばかり(?:で|だ|です)?|よね|かな|よ|ね|か|な|ぞ|さ|の|と)$/u;
+  function candidate(text,start,lemma,pos,stem) {
+    const offset=start+stem.length;
+    const tail=text.slice(offset).match(/^[ぁ-ゖー]+/u)?.[0];
+    if (!tail || tail.length>40) return;
+    const next=text.slice(offset+tail.length);
+    if (next && !/^[\s、。！？!?…ァ-ヺ.,「」『』（）()〜～\p{Unified_Ideograph}]/u.test(next)) return;
+    const full=stem+tail;
+    for (let n=full.length; n>stem.length; n--) {
+      const ending=full.slice(n);
+      const adverb=/^\p{Unified_Ideograph}/u.test(next) && /^(?:よく|もう|また|すぐ|まだ|あまり|どう)$/.test(ending);
+      if (ending && !adverb && !final.test(ending)) continue;
+      const surface=full.slice(0,n);
+      const tags=match(lemma,pos,surface);
+      if (!tags) continue;
+      if (tags.at(-1)==='て-form' && ending && !adverb && !/^(?:よ|ね|よね|さ)$/.test(ending)) continue;
+      if (tags[0]==='Plain' && text.trim()===surface) continue;
+      return {lemma,surface,tags};
+    }
+  }
+
   for (const {text,tokens} of lines) {
-    let used=0;
-    for (const {start,end,lemma,pos} of tokens) {
-      if (start<used || typeof lemma!=='string' || typeof pos!=='string' || !lemma) continue;
-      // Endings may be separate tokens. Absorb the whole kana run, even
-      // beyond the last tagged word, so an unknown tail blocks partial hits.
-      const tail=text.slice(end).match(/^[ぁ-ゖー]*/u)[0];
-      const stop=end+tail.length;
-      const next=text.slice(stop);
-      if (next && !/^[\s、。！？!?…ァ-ヺ.,「」『』（）()〜～\p{Unified_Ideograph}]/u.test(next)) continue;
-      const full=text.slice(start,stop);
-      if (full.length>50) continue;
-      let surface=full, tags=match(lemma,pos,full);
-      // Only peel a closed set of sentence endings outside the anchor.
-      // In particular, never strip a free-form suffix after a て-form.
-      if (!tags && !/^\p{Unified_Ideograph}/u.test(next)) {
-        const final=tail.match(/(?:(?:んだ|んです|のだ|のです)(?:よね|よ|ね|か|けど)?|のに|ので|けど|けれど|から|よね|かな|よ|ね|か|な|ぞ)$/u);
-        if (final) {
-          surface=full.slice(0,-final[0].length);
-          tags=match(lemma,pos,surface);
-          if (tags?.at(-1)==='て-form' && !/^(?:よ|ね|よね)$/.test(final[0])) continue;
+    const anchors=new Map(tokens.map(t=>[t.start,t]));
+    for (let start=0; start<text.length; start++) {
+      const ch=text[start], token=anchors.get(start), options=new Map();
+      const add=({lemma,pos,stem})=>{
+        if (!text.startsWith(stem,start)) return;
+        const item=candidate(text,start,lemma,pos,stem);
+        if (item) options.set(lemma,item);
+      };
+      // Inside an apparent compound, require an explicit word boundary
+      // rather than reporting its final verb as an independent word.
+      const left=text[start-1] || '';
+      const boundary=!left || !/[ぁ-ゖ]/u.test(left) || /[をはがにもへとのでてくどず]/u.test(left) ||
+        /(?:どう|こう|もう|そう|あまり|やはり|やっぱり|から|なら|まで|まだ|また|より|かなり|しっかり|ゆっくり|っきり)$/.test(text.slice(0,start));
+      if ((boundary || token) && /\p{Unified_Ideograph}/u.test(ch)) {
+        for (const entry of entries(ch)) add(entry);
+      } else if (ch==='す' && text[start-1]==='を' && text.startsWith('する',start)) {
+        add({lemma:'する',pos:'vs',stem:''});
+      }
+      // Rendered entries can resolve homographs or supply a kana-only verb.
+      // Consider them alongside local candidates even on partially tagged lines.
+      const lemma=token?.lemma, pos=token?.pos;
+      let anchored;
+      if (typeof lemma==='string' && typeof pos==='string' && lemma.length>=2) {
+        const stem=lemma.endsWith('する') ? lemma.slice(0,-2) : lemma==='くる' ? '' : lemma.slice(0,-1);
+        if (text.startsWith(stem,start)) {
+          anchored=candidate(text,start,lemma,pos,stem);
+          if (anchored) options.set(lemma,anchored);
         }
       }
-      if (!tags) continue;
-      used=start+surface.length;
-      const key=JSON.stringify([lemma,surface]);
+      if (!options.size) continue;
+      if (token && /^(?:noun|名詞|adjective|形容詞|助詞|助動詞)/i.test(pos) &&
+          ![...options.values()].some(v=>(v.lemma.endsWith('する') || v.tags.includes('も + する')) &&
+            start+v.surface.length>token.end)) continue;
+      const item=anchored || (options.size===1 ? options.values().next().value : null);
+      if (!item) continue;
+      // Do not salvage the last kanji of an unknown or ambiguous compound.
+      // A noun can directly precede a verb in casual speech (particle dropped).
+      const before=text.slice(0,start), after=text.slice(start+item.surface.length);
+      if (!anchored && /\p{Unified_Ideograph}/u.test(left) &&
+          !(item.tags[0]==='Plain' && /^と(?:$|[\s、。])/u.test(after) &&
+            /\p{Unified_Ideograph}{2,}$/u.test(before))) continue;
+      // These can be independent adverbs or fixed expressions.
+      if (!anchored && /^(?:初めて|極めて|改めて|果たして|決して|敢えて|従って|至って|去る|思い切って|次いで|戦いで|於ける)$/.test(item.surface)) continue;
+      if (!anchored && /^(?:振る舞|至る所|反し|反す)/.test(item.surface+after)) continue;
+      if (!anchored && /なで$/.test(before) && /^(?:下ろ|上げ)/.test(item.surface)) continue;
+      start+=item.surface.length-1;
+      const key=item.lemma+'|'+item.surface;
       if (seen.has(key)) continue;
       seen.add(key);
-      results.push({lemma,surface,tags,before:text.slice(0,start),after:text.slice(used)});
+      results.push({...item,before,after});
       if (results.length===12) return results;
     }
   }
@@ -236,10 +339,17 @@ function renderVerbs(body, status, results) {
     const row=createElement('section','verb');
     const forms=createElement('div','forms');
     forms.append(createElement('b','',lemma));
-    for (const tag of tags) forms.append(createElement('span','',tag));
+    // A た-form before a noun can describe a state, e.g. 困った子供.
+    const modifies=tags.at(-1)==='Past' && /^[\p{Unified_Ideograph}ァ-ヺ]/u.test(after);
+    const labels=tags.map(tag=>tag==='Plain' ? 'Dictionary form' : tag==='Past' && modifies ? 'た-form' : tag);
+    if (labels[0]==='て-form' && labels.at(-1)==='て-form') labels.shift();
+    for (const label of labels) forms.append(createElement('span','',label));
     const sentence=createElement('div','example');
     sentence.lang='ja';
-    sentence.append(before,createElement('u','',surface),after);
+    const left=before.split(/[。！？\n]/u).at(-1).trimStart();
+    const right=after.match(/^[^。！？\n]*[。！？]?/u)[0].trimEnd();
+    sentence.append(left.length>17 ? '…'+left.slice(-15) : left,createElement('u','',surface),
+      right.length>17 ? right.slice(0,15)+'…' : right);
     row.append(forms,sentence);
     if (tags.includes('られる') || tags.includes('れる')) {
       row.append(createElement('small','',tags.includes('Causative')
@@ -248,12 +358,26 @@ function renderVerbs(body, status, results) {
         ? 'られる can express ability, passive voice, respect or a spontaneous response. Context decides.'
         : 'れる can mark passive voice, respect or a spontaneous response. Context decides.'));
     }
+    if (tags.includes('ている (short)')) {
+      const full=surface.replace(/([てで])(?=る$|た$|て$|ま[すしせ]|な[いかくけ])/u,'$1い');
+      if (full!==surface) row.append(createElement('small','','Full form · '+full));
+    }
     if (tags.some(t=>t.startsWith('ている'))) {
       row.append(createElement('small','','ている can describe an ongoing action, a resulting state or a habit.'));
     }
     if (tags.includes('てみる')) row.append(createElement('small','','てみる means trying an action to see what happens.'));
     if (tags.includes('ておく')) row.append(createElement('small','','ておく can mean doing something in advance or leaving it that way.'));
-    if (tags.includes('てしまう')) row.append(createElement('small','','てしまう can express completion or regret.'));
+    if (tags.includes('も + する')) row.append(createElement('small','','Stem + もしない · “doesn’t even …”'));
+    if (tags.includes('ても')) row.append(createElement('small','','なくても means “even if … doesn’t” or “without …”.'));
+    if (tags.includes('てくる')) row.append(createElement('small','','てくる can indicate movement toward the speaker or a change up to a point in time.'));
+    if (tags.includes('てしまう (short)')) {
+      const ending=surface.match(/(?:じゃ|じま|ちゃ|ちま)(?:う|った|って)$/u);
+      if (ending) {
+        const full=surface.slice(0,ending.index)+(/^[じ]/.test(ending[0])?'で':'て')+'しま'+ending[0].slice(2);
+        row.append(createElement('small','','Full form · '+full));
+      }
+    }
+    if (tags.some(t=>t.startsWith('てしまう'))) row.append(createElement('small','','てしまう can express completion or regret.'));
     body.append(row);
   }
 }
