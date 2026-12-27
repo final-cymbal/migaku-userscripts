@@ -8,6 +8,10 @@ assert.ok(start>0 && end>start);
 const {match,run,load}=new Function(code.slice(start,end)+';return {match:verbForms(),run:verbMatches,load:verbLexicon}')();
 
 const cases=[
+  ['出す','出せ','Imperative'],['待つ','待て','Imperative'],['食べる','食べろ','Imperative'],
+  ['する','しろ','Imperative'],['来る','来い','Imperative'],['くる','こい','Imperative'],
+  ['ケンカする','ケンカして','て-form'],['できる','できなければ','Negative|Conditional ば'],
+  ['立つ','立ってる','て-form|ている (short)'],
   ['食べる','食べる','Plain'],['話す','話してて','て-form|ている (short)|て-form'],
   ['聞く','聞きもしない','Stem|も + する|Negative'],['見る','見もしなかった','Stem|も + する|Negative|Past'],
   ['飛ぶ','飛んじまう','て-form|てしまう (short)'],['行く','行っちまった','て-form|てしまう (short)|Past'],
@@ -75,11 +79,14 @@ for(const text of ['食べたくなる','食べておいたり','食べてんだ
 assert.deepEqual(run([line('食べ',['食べ','食べる']),line('ていた。'),line('食べた。')]),[]);
 console.log('Verb tests passed:',cases.length,'forms,',reject.length,'rejections, plus split tokens and boundaries.');
 
-// Exercise the released compressed dictionary without any parser output.
+// Exercise the released dictionary without any parser output.
 // These are full lines, not pre-segmented dictionary lookups.
 const table=await load();
 assert.equal(table,'\n'+readFileSync(new URL('../src/verb-lexicon.txt',import.meta.url),'utf8'));
 const examples=[
+  ['友達とケンカして腹が立ってる。大声で叫びたい。','ケンカして 立ってる 叫びたい'],
+  ['本当だと言うのなら、証拠を出せ！それができなければ、原因を排除するまでだ！','言う 出せ できなければ 排除する'],
+  ['出せ。出せるかな。',''],
   ['彼は反抗するばかりで、私の言う事も聞きもしない。困った人だ。','反抗する 言う 聞きもしない 困った'],
   ['表情が変わらなくてよく分からない人だ。','変わらなくて 分からない'],
   ['風で家が飛んじまうよ～。','飛んじまう'],
@@ -106,4 +113,20 @@ assert.equal(run([line('行った。',['行っ','行く'])],table)[0].lemma,'行
 assert.deepEqual(run([line('食べた。',['食べた','食べる','noun'])],table),[]);
 assert.equal(run([line('研究しててさ',['研究','研究','noun'],['し','する'])],table)[0].lemma,'研究する');
 assert.equal(run([line('聞きもしない',['聞き','聞き','noun'],['し','する'])],table)[0].lemma,'聞く');
+assert.equal(run([line('駅に立ってる。',['立','立','noun'])],table)[0].lemma,'立つ');
 console.log('Full-line tests passed with missing and partial Migaku tags.');
+
+// Explicit selections establish both boundaries, even with no useful tag.
+const exact=(text,...tokens)=>run([line(text,...tokens)],table,true);
+for (const [surface,lemma,tags] of [
+  ['立ってる','立つ',['て-form','ている (short)']],['言う','言う',['Plain']],
+  ['出せ','出す',['Imperative']],['できなければ','できる',['Negative','Conditional ば']],
+  ['排除する','排除する',['Plain']],['してた','する',['て-form','ている (short)','Past']]
+]) {
+  assert.deepEqual(exact(surface),[{surface,lemma,tags,before:'',after:''}]);
+}
+assert.equal(exact('立ってる',['立ってる','立','noun'])[0].lemma,'立つ');
+for (const text of ['立っ','腹が立ってる','立ってるんだろ','言うのなら','出せ！','行った','できなけれ','食べたくなる']) {
+  assert.deepEqual(exact(text),[],text);
+}
+console.log('Selected verb checks passed for complete forms, partial selections and ambiguity.');

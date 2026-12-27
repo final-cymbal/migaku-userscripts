@@ -65,7 +65,7 @@ function verbForms() {
     const known=ichidan.has(lemma) || godanRu.has(lemma);
     if (!tag && !known && !/^(?:行く|来る|する|聞く|書く|歩く|泳ぐ|遊ぶ|読む|飲む|思う|言う|買う|会う|使う|話す|待つ|持つ|死ぬ)$/.test(lemma)) return;
     // stem, negative stem, te-form, volitional, conditional, causative, (ra)reru
-    if (lemma==='する' || /^[\p{Unified_Ideograph}々]{2,}する$/u.test(lemma)) {
+    if (lemma==='する' || /^(?:[\p{Unified_Ideograph}々]{2,}|[ァ-ヺ][ァ-ヺー]{1,9})する$/u.test(lemma)) {
       const n=lemma.slice(0,-2);
       return ['し','し','して','しよう','すれば','させ','され'].map(s=>n+s);
     }
@@ -124,6 +124,9 @@ function verbForms() {
       const emphatic=[...negative,...polite].find(([s,tags])=>s===ending && tags.includes('Negative'));
       if (emphatic) return ['Stem','も + する',...emphatic[1].split('|')];
     }
+    const imperative=lemma.endsWith('する') ? stem+'ろ' :
+      lemma==='来る' || lemma==='くる' ? neg+'い' : stem===neg ? stem+'ろ' : conditional.slice(0,-1);
+    if (surface===imperative) return ['Imperative'];
     if (surface===volitional) return ['Volitional'];
     if (surface===conditional) return ['Conditional ば'];
     if (surface===stem+'ながら') return ['ながら'];
@@ -149,7 +152,7 @@ function visibleVerbLines(root) {
   function walk(node,owner) {
     if (lines.length>24) return;
     if (node.nodeType===3) {
-      const value=node.nodeValue;
+      const value=node.nodeValue.replace(/[\u200b\u2060\ufeff]/g,'');
       if (!value || (!line && !value.trim())) return;
       if (!line) { line={text:'',tokens:[]}; lines.push(line); }
       if (line.text.length>500) return;
@@ -166,9 +169,11 @@ function visibleVerbLines(root) {
       return;
     }
     if (node.nodeType!==1 || node.matches('rt,rp,style,script,svg')) return;
-    if (node.matches('br,button,[hidden],[aria-hidden=true],input,textarea,select')) { line=null; return; }
+    if (node.matches('br,button,input,textarea,select')) { line=null; return; }
+    // Hidden pitch/reading ornaments inside a token are not field breaks.
+    if (node.matches('[hidden],[aria-hidden=true]')) { if (!owner) line=null; return; }
     const style=getComputedStyle(node);
-    if (style.display==='none' || style.visibility!=='visible' || style.opacity==='0') { line=null; return; }
+    if (style.display==='none' || style.visibility!=='visible' || style.opacity==='0') { if (!owner) line=null; return; }
     const token=node.hasAttribute('data-mgk-term') ? node : owner;
     const block=!token && /^(block|flex|grid|list-item|table-cell)$/.test(style.display);
     if (block) line=null;
@@ -223,20 +228,13 @@ async function parseVerbLines(channel) {
   } catch { reply([]); }
 }
 
-// The generated table is a single string, indexed by initial kanji. Only
-// unpack the rows needed by this card. No network requests or startup work.
-let verbTable;
-async function verbLexicon() {
-  if (verbTable) return verbTable;
-  try {
-    const bytes=Uint8Array.from(atob(/* verb lexicon */),c=>c.charCodeAt(0));
-    const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-    verbTable='\n'+await new Response(stream).text();
-    return verbTable;
-  } catch { return ''; } // Older browsers can still use rendered entries.
+// Keep the index as a single string. No stream APIs are needed in the
+// userscript sandbox. Split only the rows needed by this card.
+function verbLexicon() {
+  return /* verb lexicon */;
 }
 
-function verbMatches(lines,table='') {
+function verbMatches(lines,table='',exact=false) {
   const match=verbForms(), results=[], seen=new Set(), cache=new Map();
   function entries(ch) {
     if (cache.has(ch)) return cache.get(ch);
@@ -254,7 +252,7 @@ function verbMatches(lines,table='') {
   }
   // Accept a complete form before a known sentence tail. Do not retry
   // arbitrary shorter prefixes (e.g. 食べた inside 食べたくなる).
-  const final=/^(?:(?:ん|の)(?:だ|です|だろう?|でしょう?|だった|じゃない)(?:よね|よ|ね|か|けど|な)?|のに|ので|けど|けれども?|から|ばかり(?:で|だ|です)?|よね|かな|よ|ね|か|な|ぞ|さ|の|と)$/u;
+  const final=/^(?:のなら|まで(?:だ|です)?|(?:ん|の)(?:だ|です|だろう?|でしょう?|だった|じゃない)(?:よね|よ|ね|か|けど|な)?|のに|ので|けど|けれども?|から|ばかり(?:で|だ|です)?|よね|かな|よ|ね|か|な|ぞ|さ|の|と)$/u;
   function candidate(text,start,lemma,pos,stem) {
     const offset=start+stem.length;
     const tail=text.slice(offset).match(/^[ぁ-ゖー]+/u)?.[0];
@@ -264,20 +262,23 @@ function verbMatches(lines,table='') {
     const full=stem+tail;
     for (let n=full.length; n>stem.length; n--) {
       const ending=full.slice(n);
+      if (exact && ending) break;
       const adverb=/^\p{Unified_Ideograph}/u.test(next) && /^(?:よく|もう|また|すぐ|まだ|あまり|どう)$/.test(ending);
       if (ending && !adverb && !final.test(ending)) continue;
       const surface=full.slice(0,n);
       const tags=match(lemma,pos,surface);
       if (!tags) continue;
       if (tags.at(-1)==='て-form' && ending && !adverb && !/^(?:よ|ね|よね|さ)$/.test(ending)) continue;
-      if (tags[0]==='Plain' && text.trim()===surface) continue;
+      if (!exact && tags[0]==='Plain' && text.trim()===surface) continue;
+      if (!exact && tags[0]==='Imperative' && (ending || !/^[！!]/u.test(next))) continue;
+      if (exact && surface!==text) continue;
       return {lemma,surface,tags};
     }
   }
 
   for (const {text,tokens} of lines) {
     const anchors=new Map(tokens.map(t=>[t.start,t]));
-    for (let start=0; start<text.length; start++) {
+    for (let start=0; start<text.length && (!exact || start===0); start++) {
       const ch=text[start], token=anchors.get(start), options=new Map();
       const add=({lemma,pos,stem})=>{
         if (!text.startsWith(stem,start)) return;
@@ -289,10 +290,14 @@ function verbMatches(lines,table='') {
       const left=text[start-1] || '';
       const boundary=!left || !/[ぁ-ゖ]/u.test(left) || /[をはがにもへとのでてくどず]/u.test(left) ||
         /(?:どう|こう|もう|そう|あまり|やはり|やっぱり|から|なら|まで|まだ|また|より|かなり|しっかり|ゆっくり|っきり)$/.test(text.slice(0,start));
-      if ((boundary || token) && /\p{Unified_Ideograph}/u.test(ch)) {
+      if ((boundary || token) && /[\p{Unified_Ideograph}ァ-ヺ]/u.test(ch) &&
+          !(!token && /[ァ-ヺー]/u.test(ch) && /[ァ-ヺー]/u.test(left))) {
         for (const entry of entries(ch)) add(entry);
-      } else if (ch==='す' && text[start-1]==='を' && text.startsWith('する',start)) {
+      } else if (exact || (ch==='す' && left==='を' && text.startsWith('する',start))) {
         add({lemma:'する',pos:'vs',stem:''});
+      }
+      if (text.startsWith('でき',start) && (exact || (boundary && text.startsWith('できな',start)))) {
+        add({lemma:'できる',pos:'v1',stem:'でき'});
       }
       // Rendered entries can resolve homographs or supply a kana-only verb.
       // Consider them alongside local candidates even on partially tagged lines.
@@ -306,9 +311,14 @@ function verbMatches(lines,table='') {
         }
       }
       if (!options.size) continue;
-      if (token && /^(?:noun|名詞|adjective|形容詞|助詞|助動詞)/i.test(pos) &&
-          ![...options.values()].some(v=>(v.lemma.endsWith('する') || v.tags.includes('も + する')) &&
-            start+v.surface.length>token.end)) continue;
+      // A noun tag can cover only a fragment of a conjugated verb. Require
+      // corroborating morphology beyond that fragment, or an explicit selection.
+      if (!exact && token && /^(?:noun|名詞|adjective|形容詞|助詞|助動詞)/i.test(pos)) {
+        const [only]=options.values();
+        const extended=only.lemma.endsWith('する') || only.tags.includes('も + する') ||
+          (only.tags.includes('ている (short)') && token.end<=start+only.surface.length-2);
+        if (!extended || start+only.surface.length<=token.end) continue;
+      }
       const item=anchored || (options.size===1 ? options.values().next().value : null);
       if (!item) continue;
       // Do not salvage the last kanji of an unknown or ambiguous compound.
@@ -318,8 +328,8 @@ function verbMatches(lines,table='') {
           !(item.tags[0]==='Plain' && /^と(?:$|[\s、。])/u.test(after) &&
             /\p{Unified_Ideograph}{2,}$/u.test(before))) continue;
       // These can be independent adverbs or fixed expressions.
-      if (!anchored && /^(?:初めて|極めて|改めて|果たして|決して|敢えて|従って|至って|去る|思い切って|次いで|戦いで|於ける)$/.test(item.surface)) continue;
-      if (!anchored && /^(?:振る舞|至る所|反し|反す)/.test(item.surface+after)) continue;
+      if (!exact && !anchored && /^(?:初めて|極めて|改めて|果たして|決して|敢えて|従って|至って|去る|思い切って|次いで|戦いで|於ける)$/.test(item.surface)) continue;
+      if (!exact && !anchored && /^(?:振る舞|至る所|反し|反す)/.test(item.surface+after)) continue;
       if (!anchored && /なで$/.test(before) && /^(?:下ろ|上げ)/.test(item.surface)) continue;
       start+=item.surface.length-1;
       const key=item.lemma+'|'+item.surface;
@@ -332,9 +342,7 @@ function verbMatches(lines,table='') {
   return results;
 }
 
-function renderVerbs(body, status, results) {
-  status.textContent=results.length ? 'Uncertain matches are skipped.' :
-    'No clear verb forms on this side. Uncertain matches are skipped.';
+function renderVerbs(body,results) {
   for (const {lemma,surface,tags,before,after} of results) {
     const row=createElement('section','verb');
     const forms=createElement('div','forms');
@@ -380,4 +388,134 @@ function renderVerbs(body, status, results) {
     if (tags.some(t=>t.startsWith('てしまう'))) row.append(createElement('small','','てしまう can express completion or regret.'));
     body.append(row);
   }
+}
+
+// Capture a native selection before the toolbar takes focus. The visible
+// text check below also rules out selections from another side or field.
+function selectedCardVerb(card) {
+  const selection=window.getSelection();
+  if (!card || !selection || selection.rangeCount!==1 || selection.isCollapsed) return '';
+  const range=selection.getRangeAt(0);
+  if (!card.contains(range.commonAncestorContainer)) return '';
+  const copy=range.cloneContents();
+  copy.querySelectorAll('rt,rp,button,script,style,[hidden],[aria-hidden=true]').forEach(n=>n.remove());
+  return copy.textContent.replace(/[\u200b\u2060\ufeff]/g,'').replace(/\[[ぁ-ゖァ-ヺー]+\]/gu,'').trim();
+}
+
+function verbPicker({dialog,body,status,choices,button,lines,table,selected,valid}) {
+  const textBox=createElement('div','verbText');
+  textBox.lang='ja';
+  choices.append(textBox);
+  const reset=button(choices,'All verbs',showAll);
+  reset.className='verbReset';
+  const prompt='Tap the first and last characters of a verb.';
+  let first, pending, marked=[];
+  const automatic=verbMatches(lines,table);
+  const cells=new Map();
+
+  // Two taps also work where Safari or Migaku prevents native selection.
+  for (const line of lines) {
+    const row=createElement('div');
+    let index=0;
+    for (const char of line.text) {
+      if (/^[\p{Unified_Ideograph}々ぁ-ゖァ-ヺー]$/u.test(char)) {
+        const cell=createElement('button','',char);
+        cell.type='button';
+        cells.set(cell,{line,index});
+        row.append(cell);
+      } else row.append(char);
+      index+=char.length;
+    }
+    textBox.append(row);
+  }
+  textBox.hidden=!cells.size;
+  function highlight(line,start,end) {
+    for (const cell of marked) cell.removeAttribute('data-mark');
+    marked=[];
+    if (!line) return;
+    for (const [cell,point] of cells) {
+      if (point.line===line && point.index>=start && point.index<end) {
+        cell.setAttribute('data-mark','');
+        marked.push(cell);
+      }
+    }
+  }
+  function cancel() {
+    pending?.abort();
+    pending=null;
+  }
+  dialog.addEventListener('close',cancel,{once:true});
+  async function parse(texts) {
+    cancel();
+    const controller=pending=new AbortController();
+    const result=await wordRequest(parseVerbLines,{texts},controller.signal);
+    if (!valid() || pending!==controller || controller.signal.aborted) return;
+    pending=null;
+    return result.lines || [];
+  }
+  async function showAll() {
+    cancel();
+    first=null;
+    highlight();
+    reset.hidden=true;
+    status.textContent=prompt;
+    body.replaceChildren();
+    const plain=lines.filter(line=>!line.tokens.length);
+    if (!automatic.length && plain.length) {
+      const parsed=await parse(plain.map(l=>l.text));
+      if (!parsed) return;
+      plain.forEach((line,i)=>{ line.tokens=parsed[i] || []; });
+      automatic.push(...verbMatches(lines,table));
+    }
+    if (!automatic.length) status.textContent=cells.size ? 'No clear verbs. Tap the first and last characters.' : 'No visible Japanese text on this side.';
+    renderVerbs(body,automatic);
+  }
+  async function lookup(line,start,end) {
+    cancel();
+    first=null;
+    highlight(line,start,end);
+    reset.hidden=false;
+    body.replaceChildren();
+    const text=line.text.slice(start,end);
+    if (!/^[\p{Unified_Ideograph}々ぁ-ゖァ-ヺー]{2,40}$/u.test(text)) {
+      status.textContent='Select one verb including its endings.';
+      return;
+    }
+    const tokens=line.tokens.filter(t=>t.start===start && t.end<=end)
+      .map(t=>({...t,start:0,end:t.end-start}));
+    const check=words=>verbMatches([{text,tokens:words}],table,true);
+    let matches=check(tokens);
+    if (!matches.length) {
+      status.textContent='Checking the selected verb…';
+      const parsed=await parse([text]);
+      if (!parsed) return;
+      matches=check(parsed[0] || []);
+    }
+    if (!matches.length) {
+      status.textContent='No unique match. Try selecting just the verb and its endings.';
+      return;
+    }
+    status.textContent='Tap two characters to check another verb.';
+    renderVerbs(body,[{...matches[0],before:line.text.slice(0,start),after:line.text.slice(end)}]);
+  }
+  textBox.onclick=event=>{
+    const point=cells.get(event.target);
+    if (!event.isTrusted || !valid() || !point) return;
+    const {line,index}=point;
+    if (!first || line!==first.line) {
+      cancel();
+      first=point;
+      highlight(line,index,index+1);
+      status.textContent='Now tap the last character.';
+    } else {
+      const lo=Math.min(first.index,index), hi=Math.max(first.index,index);
+      lookup(line,lo,hi+(line.text.codePointAt(hi)>0xffff ? 2 : 1));
+    }
+  };
+  const line=selected && lines.find(l=>l.text.includes(selected));
+  if (line) {
+    const start=line.text.indexOf(selected);
+    lookup(line,start,start+selected.length);
+    marked[0]?.scrollIntoView({block:'nearest'});
+  } else showAll();
 }

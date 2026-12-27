@@ -26,7 +26,7 @@ for match in re.compile(rb'[^\0]+').finditer(data, len(data) - size):
     f = record.decode().split(',')
     word = f[10]  # orthBase, the spelling before inflection
     if f[0] == '名詞':
-        if re.fullmatch('[一-龯]{2,3}', word):
+        if re.fullmatch('[一-龯]{2,3}|[ァ-ヺ][ァ-ヺー]{1,9}', word):
             entries[word + 'する'].add('s')
     elif f[5] == '終止形-一般' and re.fullmatch('[一-龯][一-龯ぁ-ん々]*[うくぐすつぬぶむる]', word):
         # Keep standard okurigana, including alternate kanji with the same
@@ -40,7 +40,7 @@ for match in re.compile(rb'[^\0]+').finditer(data, len(data) - size):
             entries[word].add('i')
 entries['来る'].add('k')
 
-# Index by initial kanji. Omit repeated initials, ichidan る and suru する.
+# Index by initial character. Omit repeated initials, ichidan る and suru する.
 groups = defaultdict(list)
 for word, kinds in sorted(entries.items()):
     if len(kinds) == 1:

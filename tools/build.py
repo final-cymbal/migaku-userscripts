@@ -22,9 +22,9 @@ def source(label):
         if needed:
             helper = (root / path).read_text(encoding='utf-8').rstrip()
             if path == 'src/verbs.js':
-                table = (root / 'src/verb-lexicon.txt').read_bytes()
+                table = '\n' + (root / 'src/verb-lexicon.txt').read_text(encoding='utf-8')
                 assert helper.count('/* verb lexicon */') == 1
-                helper = helper.replace('/* verb lexicon */', encode(table))
+                helper = helper.replace('/* verb lexicon */', json.dumps(table, ensure_ascii=False))
                 helper += '\n/* UniDic 2.1.2 verb data via unidic-lite 1.0.8\n' + unidic_license + '\n*/'
             code = code.replace(marker, textwrap.indent(helper, '  '))
     return code

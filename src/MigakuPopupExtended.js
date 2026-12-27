@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.10.0
+// @version      0.11.0
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.meta.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
@@ -1780,6 +1780,17 @@
       #actions{white-space:nowrap;max-width:calc(100vw - 20px)}
       #actions button{font-variant-numeric:tabular-nums}
       #actions button.verbs{background:#523452;color:#ffdfec}
+      dialog[data-tool=verbs] #status{margin:12px 0 8px;line-height:1.35}
+      dialog[data-tool=verbs] #choices{margin:0 0 10px}
+      #choices .verbText{width:100%;padding:7px;max-height:min(28dvh,200px);overflow:auto;
+        overscroll-behavior:contain;background:#151637;border-radius:14px;white-space:pre-wrap;
+        font:18px/1.8 system-ui,sans-serif;overflow-wrap:anywhere;-webkit-user-select:none;user-select:none}
+      #choices .verbText button{border:0;border-radius:5px;padding:0 2px;min-width:1.26em;
+        min-height:34px;background:transparent;color:inherit;font:inherit;vertical-align:baseline}
+      #choices .verbText button[data-mark]{color:#24152f;background:#ffbdda}
+      #choices .verbText button:focus-visible{outline:2px solid #e8abef;outline-offset:-2px}
+      @media(hover:hover){#choices .verbText button:not([data-mark]):hover{background:#454276}}
+      #choices .verbReset{font-size:13px;min-height:34px;padding:4px 12px}
       #body .verb{padding:14px 0;border-top:1px solid #ffffff24}
       #body .forms{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
       #body .forms b{font-size:17px;margin-right:3px;overflow-wrap:anywhere}
@@ -1824,7 +1835,18 @@
     }
     const kanjiButton=button(actions,'',()=>open('kanji'));
     const trackButton=button(actions,'',()=>open('track'));
-    button(actions,'Verbs',()=>open('verbs')).className='verbs';
+    let picked;
+    const verbButton=button(actions,'Verbs',()=>{
+      const selected=picked?.card===current && picked.text===current?.innerText ? picked.value : '';
+      picked=null;
+      open('verbs',selected || selectedCardVerb(current));
+    });
+    verbButton.className='verbs';
+    verbButton.addEventListener('pointerdown',()=>{
+      const value=selectedCardVerb(current);
+      picked=value ? {card:current,text:current.innerText,value} : null;
+    });
+    verbButton.addEventListener('pointercancel',()=>{ picked=null; });
     const total=createElement('span','count'), academy=createElement('span','in-academy');
     const tracked=createElement('span','count');
     kanjiButton.append(createElement('span','','漢 Kanji'),' ',total,' ',academy);
@@ -1929,6 +1951,7 @@
         route=next;
         if (dialog.open) dialog.close();
         current=node;
+        picked=null;
         parsedSide=null;
         recount();
       } else if (dialog.open && current && current.innerText!==currentText) {
@@ -1972,7 +1995,7 @@
       if (dirty || current?.innerText!==currentText || !/^\d+$/.test(tracked.textContent)) recount();
       dirty=false;
     });
-    async function open(tool) {
+    async function open(tool,selected='') {
       const verbs=tool==='verbs', track=tool==='track';
       if (!current || card()!==current || dialog.open) return;
       cancelCount();
@@ -1988,21 +2011,9 @@
       status.textContent='Reading this card…';
       dialog.showModal();
       if (verbs) {
-        const table=await verbLexicon();
-        if (!valid()) return;
+        const table=verbLexicon();
         const lines=visibleVerbLines(current);
-        const matches=verbMatches(lines,table);
-        if (matches.length) return renderVerbs(body,status,matches);
-        const plain=lines.filter(line=>!line.tokens.length);
-        if (plain.length) {
-          const controller=new AbortController();
-          dialog.addEventListener('close',()=>controller.abort(),{once:true});
-          const result=await wordRequest(parseVerbLines,{texts:plain.map(l=>l.text)},controller.signal);
-          if (!valid()) return;
-          plain.forEach((line,i)=>{ line.tokens=result.lines?.[i] || []; });
-        }
-        if (valid()) renderVerbs(body,status,verbMatches(lines,table));
-        return;
+        return verbPicker({dialog,body,status,choices,button,lines,table,selected,valid});
       }
       const result = await readWords({track});
       if (!valid()) return;
