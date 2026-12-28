@@ -56,7 +56,7 @@ def replace_icon(js):
 stats=txt('stats.js')
 head,body=stats.split('// ==/UserScript==',1)
 header=replace_icon(re.sub(r'^// @(require|grant|connect)\s+.*\n','',head,flags=re.M))+'// @grant        none\n// ==/UserScript==\n'
-header = re.sub(r'(?m)^// @version +.*$', '// @version      0.6.0', header)
+header = re.sub(r'(?m)^// @version +.*$', '// @version      0.7.0', header)
 # Include the results of only the three level queries, in the same order used
 # by the original script. No meanings, stories or study data are embedded.
 db=sqlite3.connect('file:'+str(cache/'kanji.db')+'?mode=ro',uri=True)
@@ -104,12 +104,22 @@ j=body.index('      if (!SQL)',i)
 body=body[:i]+'''      const SQL = await initSqlJs({wasmBinary:pako.inflate(decodePortable(portableWasm()))});
 '''+body[j:]
 assert 'KANJI_BY_' not in body and 'KANJI_DB_URL' not in body and 'GM_xmlhttpRequest' not in body
-# Start the chart libraries only on first visiting Statistics. Keep a single
-# copy of the upstream SPA route hooks, including its initial route check.
+# Share the SPA hooks. The live summary normally needs no chart libraries.
 i=body.index('  for (const method of ["pushState", "replaceState"])')
 j=body.index('  function scheduleStudyRollover()',i)
 route_hooks=body[i:j].replace('scheduleReconcile','onRoute')
-body=body[:i]+'  refreshStats = scheduleReconcile;\n  scheduleReconcile();\n'+body[j:]
+body=body[:i]+'''  refreshStats = scheduleReconcile;
+  readSavedAccuracy = async lang => {
+    try {
+      const day = getChartDayNumber(getStudyDate());
+      const db = await loadDatabase();
+      return readAccuracy(db, lang, APP_SETTINGS.DEFAULT_DECK_ID, day, day).total;
+    } finally {
+      if (!mounted && !onStatsRoute()) clearDatabaseCache();
+    }
+  };
+  scheduleReconcile();
+'''+body[j:]
 assert 'STATS_ROUTE: "/statistic"' in body and body.count('objectStore.getAll()')==1
 body=body.replace('objectStore.getAll()', 'objectStore.getAll(undefined, 1)')
 body=body.replace('function scheduleReconcile() {\n    if (queued) return;',
@@ -150,6 +160,16 @@ due = due[:i] + 'footer: outlook.footer' + due[j:]
 helpers = ''.join(textwrap.indent((root/'src'/name).read_text(encoding='utf-8'), '  ') for name in ('forecast.js','retention.js','due-chart.js'))
 body = before[:start] + helpers + before[start:] + due + body[end:]
 body = with_decks(body, (root / 'src/stats-decks.js').read_text(encoding='utf-8'))
+# The accuracy panel shares deck selection without changing saved layouts.
+app_marker = '  const _sfc_main = vue.defineComponent({'
+grid_marker = '          vue.createVNode(vue.unref(De), {'
+assert body.count(app_marker) == body.count(grid_marker) == 1
+body = body.replace(app_marker, textwrap.indent((root/'src/review-accuracy.js').read_text(encoding='utf-8'), '  ') + app_marker)
+body = body.replace(grid_marker, '          !moveMode.value && vue.h(ReviewAccuracy),\n' + grid_marker)
+# Reuse the same-origin API module discovery without requiring PopupExtended.
+popup = (root/'src/MigakuPopupExtended.js').read_text(encoding='utf-8')
+summary = popup[popup.index('  async function studyModule()'):popup.index('  function studyScript(action)')]
+summary += (root/'src/review-summary.js').read_text(encoding='utf-8')
 # Use local CommonJS exports to prevent conflicts with the site's globals.
 def modulewrap(var, source):
  return '''\nconst '''+var+''' = (() => {
@@ -174,7 +194,7 @@ src=header+'''
 // Original Migaku Custom Stats 0.3.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Original script: https://greasyfork.org/scripts/532595
 // Upstream source: https://github.com/SebastianGuadalupe/MigakuStats
-// Modified by final-cymbal on 2026-12-26 for offline dependencies, shared updates, compact layout, deck filters and forecasts.
+// Modified by final-cymbal on 2026-12-28 for offline dependencies, shared updates, compact layout, deck filters, forecasts and review accuracy.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
 // Source and build instructions: https://github.com/final-cymbal/migaku-userscripts
@@ -184,9 +204,11 @@ src=header+'''
 // against the public migaku-official/Migaku-Kanji-Addon addon/kanji.db.
 // Only characters and numeric ranks are included. No extra download at install.
 (function () {
+'''+summary+'''
 let refreshStats;
 const onStatsRoute = () => /^[/]statistic[/]?$/.test(location.pathname);
 function onRoute() {
+  if (activeSummary || location.pathname.startsWith('/study-summary')) syncReviewSummary();
   if (refreshStats) refreshStats();
   else if (onStatsRoute()) startDashboard();
 }

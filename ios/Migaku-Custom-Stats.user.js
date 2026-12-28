@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Custom Stats
 // @namespace    http://tampermonkey.net/
-// @version      0.6.0
+// @version      0.7.0
 // @author       sguadalupe
 // @description  More stats for Migaku Memory.
 // @license      GPL-3.0
@@ -17,7 +17,7 @@
 // Original Migaku Custom Stats 0.3.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Original script: https://greasyfork.org/scripts/532595
 // Upstream source: https://github.com/SebastianGuadalupe/MigakuStats
-// Modified by final-cymbal on 2026-12-26 for offline dependencies, shared updates, compact layout, deck filters and forecasts.
+// Modified by final-cymbal on 2026-12-28 for offline dependencies, shared updates, compact layout, deck filters, forecasts and review accuracy.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
 // Source and build instructions: https://github.com/final-cymbal/migaku-userscripts
@@ -27,9 +27,132 @@
 // against the public migaku-official/Migaku-Kanji-Addon addon/kanji.db.
 // Only characters and numeric ranks are included. No extra download at install.
 (function () {
+  async function studyModule() {
+    if (location.origin !== 'https://study.migaku.com') return;
+    const valid = /^https:\/\/study\.migaku\.com\/assets\/ApiWeb-[\w-]+\.js$/;
+    const links = Array.from(document.querySelectorAll('link[rel="modulepreload"]'), el => el.href);
+    const url = [...(performance.getEntriesByType?.('resource') || []).map(e => e.name),...links]
+      .reverse().find(x => valid.test(x));
+    if (url) return url;
+    // Use the import table of this page's own hashed build, never a hard-coded release.
+    const main = Array.from(document.scripts, s => s.src).find(x =>
+      /^https:\/\/study\.migaku\.com\/assets\/index-[\w-]+\.js$/.test(x));
+    if (!main) return;
+    const response = await fetch(main,{cache:'force-cache',mode:'same-origin',redirect:'error'});
+    if (!response.ok || !response.body) return;
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let prefix = '';
+    try {
+      while (prefix.length < 16384) {
+        const {value,done} = await reader.read();
+        if (done) break;
+        prefix += decoder.decode(value.subarray(0,16384),{stream:true});
+        const asset = prefix.match(/['"](?:\.\/|\/?assets\/)(ApiWeb-[\w-]+\.js)['"]/);
+        if (asset) return new URL(asset[1],main).href;
+      }
+    } finally { reader.cancel().catch(() => {}); }
+  }
+// SPDX-License-Identifier: GPL-3.0-only
+// This small route handler runs without the dashboard or a second SQL database.
+function accuracyPercentages(total, misses) {
+  if (!total) return ['—', '—'];
+  const right = Math.round(1000 * (total - misses) / total);
+  return [right / 10 + '%', (1000 - right) / 10 + '%'];
+}
+
+async function liveAccuracy(lang) {
+  const url = await studyModule();
+  if (!url) return;
+  const {default: api} = await import(url);
+  const day = await api.Scheduler_today();
+  if (!Number.isInteger(day)) return;
+  // Migaku counts distinct cards for the union. A successful retry also
+  // appears among passes, so adding pass and fail counts would double-count.
+  const count = reviewTypes => api.StatisticsMgr_getTotalReviewsByDay({lang, day, reviewTypes});
+  const [total, misses] = await Promise.all([count([1, 2]), count([1])]);
+  if ([total, misses].every(n => Number.isSafeInteger(n) && n >= 0) && misses <= total)
+    return {total, misses};
+}
+
+let activeSummary, readSavedAccuracy;
+function syncReviewSummary() {
+  const root = /^\/study-summary\/?$/.test(location.pathname)
+    && document.querySelector('.StudySummary__knownWord');
+  const lang = root && document.querySelector('.MIGAKU-SRS')?.getAttribute('data-mgk-lang-selected');
+  if (activeSummary) {
+    if (activeSummary.lang === lang && activeSummary.host.parentNode === root) return;
+    activeSummary.host.remove();
+    activeSummary = null;
+  }
+  if (!root || !lang) return;
+  const host = document.createElement('section');
+  host.id = 'mcs-summary-accuracy';
+  host.className = '--image-share-hide';
+  host.setAttribute('aria-label', 'Review accuracy today');
+  host.hidden = true;
+  const ui = host.attachShadow({mode:'open'});
+  activeSummary = {host, lang};
+  root.prepend(host);
+  const valid = () => activeSummary?.host === host && host.isConnected &&
+    /^\/study-summary\/?$/.test(location.pathname);
+  async function show() {
+    let counts, timer;
+    try {
+      counts = await Promise.race([
+        liveAccuracy(lang),
+        new Promise(resolve => { timer = setTimeout(resolve, 4000); })
+      ]);
+    } catch { /* Older Study build. */ }
+    finally { clearTimeout(timer); }
+    if (!valid()) return;
+    const saved = !counts;
+    if (saved) {
+      // Only fall back to the local snapshot if the live read is unavailable.
+      if (!readSavedAccuracy) startDashboard();
+      counts = await readSavedAccuracy(lang);
+    }
+    if (!valid() || !counts) return;
+    const {total, misses} = counts;
+    const [pass, fail] = accuracyPercentages(total, misses);
+    ui.innerHTML = `<style>
+      :host{display:block;width:min(450px,94vw);margin:8px auto 15px!important;color:#fbfaff;
+        font:500 14px/1.3 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+      :host([hidden]){display:none}
+      @media(max-width:480px){:host{max-width:346px}}
+      section{padding:10px 14px 12px;border:1px solid #ffffff21;border-radius:12px;background:#1a204cde}
+      header,div{display:flex;align-items:baseline;justify-content:space-between;gap:4px}
+      header{font-size:13px;color:#caccea;margin-bottom:5px}
+      strong{font-size:16px;font-weight:750}
+      b{font-size:19px;color:#54e4c4}
+      span:last-child b{color:#ff8bae}
+      small{font-size:12px;color:#cdcfea}
+      i{display:block;height:6px;border-radius:6px;margin-top:8px;background:#ff8bae;overflow:hidden}
+      i::before{content:"";display:block;width:var(--pass);background:#54e4c4;height:100%}
+      @media(max-width:365px){section{padding-inline:9px}b{font-size:16px}div{font-size:12px}}
+    </style>
+    <section><header><strong>Review accuracy</strong><span></span></header>
+    <div><span><b></b> correct <small></small></span><span><b></b> incorrect <small></small></span></div>
+    <i aria-hidden="true"></i></section>`;
+    ui.querySelector('header span').textContent = (saved ? 'Saved today' : 'Today') + ' · ' + total + (total === 1 ? ' card' : ' cards');
+    if (total) {
+      const [a,b] = ui.querySelectorAll('b'), [yes,no] = ui.querySelectorAll('small');
+      a.textContent = pass; b.textContent = fail;
+      yes.textContent = '(' + (total - misses) + ')';
+      no.textContent = '(' + misses + ')';
+      ui.querySelector('i').style.setProperty('--pass', pass);
+    } else {
+      ui.querySelector('div').textContent = 'No graded reviews yet';
+      ui.querySelector('i').remove();
+    }
+    host.hidden = false;
+  }
+  show().catch(() => { /* Keep the native summary usable during sync. */ });
+}
+
 let refreshStats;
 const onStatsRoute = () => /^[/]statistic[/]?$/.test(location.pathname);
 function onRoute() {
+  if (activeSummary || location.pathname.startsWith('/study-summary')) syncReviewSummary();
   if (refreshStats) refreshStats();
   else if (onStatsRoute()) startDashboard();
 }
@@ -11570,6 +11693,116 @@ line.match(/(\w+\.vue[?:])/)
     style: { "position": "absolute", "left": "8px", "top": "8px", "cursor": "move", "user-select": "none", "font-size": "24px" }
   };
   const _hoisted_10 = { style: { "position": "absolute", "right": "8px", "top": "8px" } };
+  // SPDX-License-Identifier: GPL-3.0-only
+  // Reuse the open Custom Stats database. One outcome per card and study day.
+  // Use the earliest attempt to group by local time, never the successful retry.
+  function readAccuracy(db, lang, deck, start, end) {
+    const cols = new Set(db.exec('PRAGMA table_info(review)')[0].values.map(row => row[1].toLowerCase()));
+    const stamp = ['created', 'timestamp', 'reviewtime', 'id'].find(name => cols.has(name));
+    const all = deck === APP_SETTINGS.DEFAULT_DECK_ID;
+    const source = cols.has('deckid') ? 'JOIN deck d ON d.id = r.deckId' :
+      'JOIN card c ON c.id = r.cardId JOIN deck d ON d.id = c.deckId';
+    const sql = `SELECT r.day, MIN(r.type), ${stamp ? 'MIN(r.' + stamp + ')' : 'NULL'}
+      FROM review r ${source}
+      WHERE d.lang = ? AND r.del = 0 AND r.type IN (1,2) AND r.day BETWEEN ? AND ?
+      ${all ? '' : 'AND d.id IN (SELECT value FROM json_each(?))'}
+      GROUP BY r.day, r.cardId`;
+    const values = db.exec(sql, [lang, start, end, ...(all ? [] : [deck])])[0]?.values || [];
+    const empty = () => ({total:0, misses:0});
+    const days = Array.from({length:end-start+1}, empty);
+    const times = Array.from({length:4}, empty);
+    const total = empty(), timed = empty();
+    function add(row, grade) {
+      row.total++;
+      if (grade === 1) row.misses++;
+    }
+    for (const [day, grade, raw] of values) {
+      add(days[end-day], grade);
+      add(total, grade);
+      // Current review IDs are time-based. Ignore counters, sync times and
+      // old/imported timestamps that cannot be tied to the saved study day.
+      if (!Number.isFinite(raw) || raw < 1e9) continue;
+      const date = new Date(raw < 1e11 ? raw * 1000 : raw >= 1e15 ? raw / 1000 : raw);
+      if (getChartDayNumber(getStudyDate(date)) !== day) continue;
+      add(times[Math.floor(date.getHours()/6)], grade);
+      add(timed, grade);
+    }
+    return {days, times, total, timed};
+  }
+
+  // A separate panel leaves every saved grid position intact.
+  const ReviewAccuracy = {
+    setup() {
+      const {h, ref, shallowRef, watch} = vue;
+      const app = useAppStore();
+      const today = getChartDayNumber(getStudyDate());
+      const length = ref(7), end = ref(today), byTime = ref(false);
+      const data = shallowRef(null);
+      const start = () => end.value - length.value + 1;
+      watch([() => app.language, () => app.selectedDeckId, end, length], async ([lang, deck], _, cleanup) => {
+        let cancelled = false;
+        cleanup(() => { cancelled = true; });
+        data.value = null;
+        if (!lang) return;
+        try {
+          const db = await loadDatabase();
+          if (!cancelled) data.value = readAccuracy(db, lang, deck, start(), end.value);
+        } catch {
+          if (!cancelled) data.value = false;
+        }
+      }, {immediate:true});
+      const format = opts => new Intl.DateTimeFormat('en-GB', {...opts, timeZone:'UTC'});
+      const period = format({day:'numeric', month:'short', year:'numeric'});
+      const weekday = format({weekday:'short', day:'numeric'});
+      const date = day => new Date(EPOCH + day * DAY_IN_MS);
+      const hours = [['Night','00–06'], ['Morning','06–12'], ['Afternoon','12–18'], ['Evening','18–24']];
+      function row(name, values, detail) {
+        const {total, misses} = values;
+        const [correct, incorrect] = accuracyPercentages(total, misses);
+        return h('tr', {class: name === 'Today' ? 'is-today' : ''}, [
+          h('th', {scope:'row'}, [name, detail && h('small', detail)]),
+          h('td', {class:'MCS__split'}, [h('i', {style:total ? {'--pass':correct} : {}, 'aria-hidden':'true'})]),
+          h('td', {class:total ? 'is-correct' : ''}, [correct, total ? h('small', String(total-misses)) : null]),
+          h('td', {class:total ? 'is-incorrect' : ''}, [incorrect, total ? h('small', String(misses)) : null]),
+          h('td', String(total))
+        ]);
+      }
+      function table(sample) {
+        const timed = byTime.value;
+        const count = timed ? sample.timed : sample.total;
+        if (!count.total) return h('p', timed && sample.total.total ?
+          'Review times are unavailable for this period. Daily results are still available.' :
+          'No graded reviews in this period.');
+        return [
+          h('div', {class:'MCS__accuracyRows'}, [h('table', {'aria-label':timed ? 'Accuracy by local time' : 'Daily review accuracy'}, [
+            h('thead', [h('tr', [timed ? 'Time' : 'Day', '', 'Correct', 'Incorrect', 'Cards'].map(label =>
+              h('th', {scope:'col'}, label)))]),
+            h('tbody', timed ? [1,2,3,0].map(i => row(hours[i][0], sample.times[i], hours[i][1])) :
+              sample.days.map((values,i) => row(end.value-i === today ? 'Today' : weekday.format(date(end.value-i)), values))),
+            h('tfoot', [row('Overall', count)])
+          ])]),
+          h('p', timed ? 'Local time of the first review · ' + count.total + ' of ' + sample.total.total + ' cards timed.' :
+            'Each card counts once a day. A miss still counts after a successful retry.')
+        ];
+      }
+      const toggle = (label, time) => h('button', {type:'button', 'aria-pressed':byTime.value === time,
+        onClick:() => { byTime.value = time; }}, label);
+      const page = (label, change, disabled) => h('button', {type:'button', 'aria-label':label, disabled,
+        onClick:() => { end.value = Math.min(today, end.value + change * length.value); }}, change < 0 ? '‹' : '›');
+      return () => h('section', {class:'MCS__accuracy', 'data-theme':app.theme, 'aria-label':'Review accuracy'}, [
+        h('header', [h('strong','Review accuracy'), h('div',[toggle('Daily',false),toggle('By time',true)])]),
+        h('div', {class:'MCS__accuracyNav'}, [
+          page('Previous period',-1,start()<=0),
+          h('span', period.formatRange(date(start()),date(end.value))),
+          page('Next period',1,end.value>=today),
+          h('select', {'aria-label':'Days per period', value:length.value,
+            onChange:e => { length.value=Number(e.target.value); end.value=today; }},
+            [7,28].map(n => h('option',{value:n},n+' days')))
+        ]),
+        data.value ? table(data.value) : h('p', data.value === false ? 'Review history unavailable. Try again after syncing.' : 'Reading review history…')
+      ]);
+    }
+  };
   const _sfc_main = vue.defineComponent({
     __name: "App",
     setup(__props) {
@@ -11918,6 +12151,7 @@ line.match(/(\w+\.vue[?:])/)
               onSelect: _cache[2] || (_cache[2] = ($event) => handleAddCardSelect($event.action.id))
             }, null, 8, ["actions"])) : vue.createCommentVNode("", true)
           ]),
+          !moveMode.value && vue.h(ReviewAccuracy),
           vue.createVNode(vue.unref(De), {
             layout: layout.value,
             "onUpdate:layout": _cache[3] || (_cache[3] = ($event) => layout.value = $event),
@@ -11990,7 +12224,7 @@ line.match(/(\w+\.vue[?:])/)
   });
   const App = _export_sfc(_sfc_main, [["__scopeId", "data-v-8cb82243"]]);
   const integrationCss = "#migaku-custom-stats-vue-container{width:100%;min-width:0;padding-bottom:100px}#migaku-custom-stats-vue-container .Statistic__card{box-sizing:border-box;width:100%;height:100%;max-width:none;border-radius:16px;padding:24px}#migaku-custom-stats-vue-container .Statistic__title{margin:0 0 16px}#original-stats-card-container{height:100%}#migaku-custom-stats-vue-container[data-mcs-page=modern] .Statistic__card{background:var(--background-elevation-2);border-radius:var(--mcs-card-radius, 28px);padding:var(--mcs-card-padding, 24px);box-shadow:var(--mcs-card-shadow, none)}#original-streak-hero-container{height:100%;background:transparent}#migaku-custom-stats-vue-container [data-card-id=StreakHero]{background:transparent;border:none;box-shadow:none}#migaku-custom-stats-vue-container[data-mcs-page=modern] [data-card-id=NativeStats] .NativeStatsCard{border-radius:var(--mcs-card-radius, 28px)}#migaku-custom-stats-vue-container[data-mcs-page=modern] .StatisticV2__activityCard{min-height:100%;box-sizing:border-box;display:flex;flex-direction:column}#migaku-custom-stats-vue-container[data-mcs-page=modern] .StatisticV2__heatmap{flex:1 0 auto}#migaku-custom-stats-vue-container[data-mcs-page=modern] .deck-selector .UiButton__icon{color:var(--accent-1, #b272ff)}#migaku-custom-stats-vue-container[data-mcs-page=modern] .MCS__shuffle-button .UiButton__icon{color:#00c7a4}#migaku-custom-stats-vue-container[data-mcs-page=modern] .MCS__undo-button .UiButton__icon{color:#fba335}#migaku-custom-stats-vue-container[data-mcs-page=modern] .MCS__add-button .UiButton__icon{color:#fe4670}#migaku-custom-stats-vue-container[data-mcs-page=modern] .MCS__menu-fab .UiButton__icon{color:#fff}";
-  importCSS(integrationCss + "/* SPDX-License-Identifier: GPL-3.0-only\n   Compact reading view only. Keep the original grid and its saved coordinates in edit mode. */\n@media (max-width: 680px) {\n  #migaku-custom-stats-vue-container { padding-bottom: 24px }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child {\n    gap: 8px !important;\n    margin-bottom: 6px !important;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child > .MCS__floating-button {\n    position: relative !important;\n    inset: auto !important;\n    display: flex;\n    align-items: center;\n    justify-content: center;\n    gap: 5px;\n    flex: 1;\n    width: auto;\n    font-size: 13px;\n    padding: 3px 8px;\n    min-height: 38px;\n    height: auto;\n    border-radius: 12px;\n    color: inherit;\n    background: var(--background-elevation-2, #8882cf20);\n    z-index: auto !important;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child > button .UiButton__icon {\n    position: static;\n    transform: none;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) .deck-selector::after { content: attr(data-decks) }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) .MCS__shuffle-button::after { content: \"Layout\" }\n  #migaku-custom-stats-vue-container .vgl-layout:not(:has(.-no-events)) {\n    display: flex;\n    flex-direction: column;\n    gap: 10px;\n    height: auto !important;\n  }\n  #migaku-custom-stats-vue-container .vgl-layout:not(:has(.-no-events)) > .vgl-item:not(.vgl-item--placeholder) {\n    position: relative !important;\n    inset: auto !important;\n    flex: none;\n    width: 100% !important;\n    height: auto !important;\n    transform: translate(0,0) !important;\n    transition: none;\n    touch-action: auto;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) .Statistic__card {\n    padding: 10px 12px;\n    height: auto;\n    min-height: 0;\n    border-radius: 16px;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content .Statistic__title {\n    margin: 0 36px 6px 0;\n    font-size: 16px;\n    line-height: 28px;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content .MCS__floating-button {\n    top: 4px !important;\n    right: 6px !important;\n    width: 38px;\n    height: 38px;\n    min-height: 0;\n    padding: 5px;\n    color: inherit;\n    background: transparent;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .MCS__card-content:not(.-no-events) .Statistic__card > div:last-child,\n  #migaku-custom-stats-vue-container [data-card-id]:is([data-card-id=\"ReviewHistory\"],[data-card-id=\"ReviewIntervals\"],[data-card-id=\"TimeChart\"],[data-card-id=\"KnownWordHistory\"]) .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: 198px !important;\n    min-width: 0 !important;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"WordCount\"] .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: auto !important;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount,.MCS__character-chart) {\n    width: 100%;\n    margin: 0;\n    gap: 6px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) {\n    width: 100%;\n    font-size: 13px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) > div {\n    display: flex;\n    flex-wrap: wrap;\n    justify-content: center;\n    gap: 2px 10px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) span+span {\n    margin-left: 3px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__piechart,.MCS__character-stats__chart) {\n    width: 100%;\n    height: 128px;\n    min-width: 0;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"CharacterStats\"] .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: clamp(390px,63dvh,540px) !important;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"StudyStatistics\"] .Statistic__title + div { padding: 0 !important }\n  #migaku-custom-stats-vue-container .MCS__study-grid {\n    grid-template-columns: repeat(2, minmax(0,1fr));\n    gap: 6px;\n    margin: 4px 0 10px;\n  }\n  #migaku-custom-stats-vue-container .MCS__stat-box { padding: 7px 4px }\n  #migaku-custom-stats-vue-container .MCS__stat-label { font-size: 12px; line-height: 1.3 }\n  #migaku-custom-stats-vue-container .MCS__stat-value { font-size: 18px; margin-bottom: 2px }\n  #migaku-custom-stats-vue-container .UiTypo__heading4 { font-size: 14px; margin: 6px 0 0 }\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) .NativeStatsCard,\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) :is(#original-stats-card-container,#original-streak-hero-container) {\n    height: auto;\n  }\n  #migaku-custom-stats-vue-container .MCS__character-chart { margin-bottom: 10px }\n  #migaku-custom-stats-vue-container .MCS__character-grid { grid-auto-rows: max-content; align-content: start; gap: 6px }\n  #migaku-custom-stats-vue-container .NativeStatsCard .StatisticV2__activityCard {\n    padding: 12px;\n    min-height: auto;\n  }\n}\n\n\n/* Allow room for the forecast without changing saved widget dimensions. */\n#migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .Statistic__card {\n  display: flex;\n  flex-direction: column;\n  align-items: stretch;\n}\n#migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .Statistic__card > div:last-child {\n  min-height: 0;\n  flex: 1 1 auto;\n}\n#migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .Statistic__title {\n  margin-bottom: 4px;\n}\n.MCS__forecast, .MCS__outlook, .MCS__pace {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 1px 8px;\n}\n.MCS__forecast {\n  justify-content: space-between;\n  flex: none;\n  font: 500 13px/1.5 system-ui, sans-serif;\n  margin-bottom: 4px;\n  font-variant-numeric: tabular-nums;\n}\n.MCS__forecast span { opacity: .8 }\n.MCS__outlook strong { font-size: 15px }\n@media (min-width: 681px) {\n  #migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .MCS__floating-button {\n    top: 0 !important;\n    right: 4px !important;\n    height: 36px;\n    min-height: 0;\n    padding: 4px;\n  }\n}\n\n/* Native top layer keeps the picker clear of the grid and floating controls. */\nhtml:has(dialog.MCS__decks[open]), body:has(dialog.MCS__decks[open]) {\n  overflow: hidden;\n  overscroll-behavior: none;\n}\ndialog.MCS__decks[open] {\n  --room: calc(var(--deck-height, 100dvh) - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));\n  --line: #8988bd44;\n  --accent: #adf8e6;\n  position: fixed;\n  inset: calc(var(--deck-top, 0px) + 12px + env(safe-area-inset-top, 0px)) 0 auto;\n  margin: max(0px, (var(--room) - 620px) / 2) auto 0;\n  display: flex;\n  flex-direction: column;\n  box-sizing: border-box;\n  width: min(440px, 94vw);\n  height: fit-content;\n  max-height: min(620px, var(--room));\n  padding: 0 14px;\n  overflow: hidden;\n  border: 1px solid var(--line);\n  border-radius: 20px;\n  background: #1e2043;\n  color: #fff;\n  color-scheme: dark;\n  box-shadow: 0 14px 48px #07021d55;\n  font: 500 15px/1.35 system-ui, sans-serif;\n  text-align: left;\n}\ndialog.MCS__decks[data-theme=\"light\"] {\n  --accent: #146858;\n  color-scheme: light;\n  color: #171839;\n  background: #fff;\n}\ndialog.MCS__decks::backdrop { background: #06031c99 }\n.MCS__decks [hidden] { display: none !important }\n.MCS__decks :is(header, footer), .MCS__deckList > div, .MCS__deckList label {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n.MCS__decks :is(header, footer) {\n  flex: none;\n  padding: 9px 0;\n}\n.MCS__decks strong { flex: 1; font-size: 18px }\n.MCS__decks output { flex: 1; font-size: 13px; font-variant-numeric: tabular-nums }\n.MCS__decks button, .MCS__decks input[type=\"search\"] {\n  box-sizing: border-box;\n  background: #8882cf20;\n  color: inherit;\n  border: 1px solid var(--line);\n  border-radius: 10px;\n  padding: 6px 11px;\n  min-height: 38px;\n  font: inherit;\n}\n.MCS__decks input[type=\"search\"] { margin-bottom: 8px; width: 100%; font-size: 16px; flex: none }\n.MCS__decks button { cursor: pointer; font-size: 14px; font-weight: 600 }\n.MCS__decks button:is(:hover, :focus-visible) { border-color: currentColor }\n.MCS__decks :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }\n.MCS__decks footer button:last-child { background: #5549ac; color: white; padding-inline: 16px }\n.MCS__decks button:disabled { opacity: .48; cursor: default }\n.MCS__deckList {\n  overflow-y: auto;\n  min-height: 0;\n  touch-action: pan-y;\n  overscroll-behavior: contain;\n  -webkit-overflow-scrolling: touch;\n  border-block: 1px solid var(--line);\n}\n.MCS__deckList > div + div { border-top: 1px solid var(--line) }\n.MCS__deckList label {\n  flex: 1;\n  min-width: 0;\n  overflow-wrap: anywhere;\n  cursor: pointer;\n  min-height: 48px;\n  padding: 5px 0;\n  box-sizing: border-box;\n}\n.MCS__deckList input[type=\"checkbox\"] {\n  appearance: auto;\n  flex: none;\n  width: 20px;\n  height: 20px;\n  margin: 0 2px;\n  accent-color: #6758db;\n}\n.MCS__deckList button { color: var(--accent); background: transparent; margin-right: 3px }\n.MCS__deckList p { padding: 12px }\n@media (max-height: 420px) {\n  .MCS__decks :is(header,footer) { padding: 3px 0 }\n}\n.MCS__target {\n  font: inherit;\n  color: inherit;\n  background: #8882cf22;\n  border: 1px solid #8882cf66;\n  border-radius: 9px;\n  min-height: 32px;\n  padding: 2px 7px;\n  cursor: pointer;\n}\n.MCS__pace { gap: 4px 6px }\n@media(max-width: 380px) {\n  .MCS__pace { font-size: 12px; column-gap: 4px }\n}\ndialog.MCS__retention[open] {\n  width: min(390px, 94vw);\n  inset: 0;\n  margin: auto;\n  max-height: 90dvh;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n}\n.MCS__retention label {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  gap: 8px;\n  padding: 5px 0;\n}\n.MCS__retention input[type=\"number\"] {\n  box-sizing: border-box;\n  width: 110px;\n  font: inherit;\n  font-size: 16px;\n  color: inherit;\n  background: #8882cf20;\n  border: 1px solid var(--line);\n  padding: 7px;\n  border-radius: 9px;\n  min-height: 40px;\n}\n.MCS__retention input:disabled { opacity: .55 }\n.MCS__retention p { font-size: 13px; margin: 0 0 6px; opacity: .85 }\n.MCS__retention footer { justify-content: flex-end }\n\n.MCS__retention label:has(input[type=\"radio\"]) {\n  justify-content: flex-start;\n  min-height: 36px;\n  cursor: pointer;\n}\n.MCS__retention input[type=\"radio\"] {\n  appearance: auto;\n  width: 20px;\n  height: 20px;\n  margin: 0;\n  accent-color: #7866dc;\n}\n.MCS__retention b { margin-left: auto; color: var(--accent) }\n.MCS__custom { display: flex; align-items: center; justify-content: space-between }\n");
+  importCSS(integrationCss + "/* SPDX-License-Identifier: GPL-3.0-only\n   Compact reading view only. Keep the original grid and its saved coordinates in edit mode. */\n@media (max-width: 680px) {\n  #migaku-custom-stats-vue-container { padding-bottom: 24px }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child {\n    gap: 8px !important;\n    margin-bottom: 6px !important;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child > .MCS__floating-button {\n    position: relative !important;\n    inset: auto !important;\n    display: flex;\n    align-items: center;\n    justify-content: center;\n    gap: 5px;\n    flex: 1;\n    width: auto;\n    font-size: 13px;\n    padding: 3px 8px;\n    min-height: 38px;\n    height: auto;\n    border-radius: 12px;\n    color: inherit;\n    background: var(--background-elevation-2, #8882cf20);\n    z-index: auto !important;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) > div:first-child > button .UiButton__icon {\n    position: static;\n    transform: none;\n  }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) .deck-selector::after { content: attr(data-decks) }\n  #migaku-custom-stats-vue-container .MCS_wrapper:not(:has(.-no-events)) .MCS__shuffle-button::after { content: \"Layout\" }\n  #migaku-custom-stats-vue-container .vgl-layout:not(:has(.-no-events)) {\n    display: flex;\n    flex-direction: column;\n    gap: 10px;\n    height: auto !important;\n  }\n  #migaku-custom-stats-vue-container .vgl-layout:not(:has(.-no-events)) > .vgl-item:not(.vgl-item--placeholder) {\n    position: relative !important;\n    inset: auto !important;\n    flex: none;\n    width: 100% !important;\n    height: auto !important;\n    transform: translate(0,0) !important;\n    transition: none;\n    touch-action: auto;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) .Statistic__card {\n    padding: 10px 12px;\n    height: auto;\n    min-height: 0;\n    border-radius: 16px;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content .Statistic__title {\n    margin: 0 36px 6px 0;\n    font-size: 16px;\n    line-height: 28px;\n  }\n  #migaku-custom-stats-vue-container .MCS__card-content .MCS__floating-button {\n    top: 4px !important;\n    right: 6px !important;\n    width: 38px;\n    height: 38px;\n    min-height: 0;\n    padding: 5px;\n    color: inherit;\n    background: transparent;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .MCS__card-content:not(.-no-events) .Statistic__card > div:last-child,\n  #migaku-custom-stats-vue-container [data-card-id]:is([data-card-id=\"ReviewHistory\"],[data-card-id=\"ReviewIntervals\"],[data-card-id=\"TimeChart\"],[data-card-id=\"KnownWordHistory\"]) .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: 198px !important;\n    min-width: 0 !important;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"WordCount\"] .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: auto !important;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount,.MCS__character-chart) {\n    width: 100%;\n    margin: 0;\n    gap: 6px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) {\n    width: 100%;\n    font-size: 13px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) > div {\n    display: flex;\n    flex-wrap: wrap;\n    justify-content: center;\n    gap: 2px 10px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__details,.MCS__character-stats__details) span+span {\n    margin-left: 3px;\n  }\n  #migaku-custom-stats-vue-container :is(.MCS__wordcount__piechart,.MCS__character-stats__chart) {\n    width: 100%;\n    height: 128px;\n    min-width: 0;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"CharacterStats\"] .MCS__card-content:not(.-no-events) .Statistic__title + div {\n    height: clamp(390px,63dvh,540px) !important;\n  }\n  #migaku-custom-stats-vue-container [data-card-id=\"StudyStatistics\"] .Statistic__title + div { padding: 0 !important }\n  #migaku-custom-stats-vue-container .MCS__study-grid {\n    grid-template-columns: repeat(2, minmax(0,1fr));\n    gap: 6px;\n    margin: 4px 0 10px;\n  }\n  #migaku-custom-stats-vue-container .MCS__stat-box { padding: 7px 4px }\n  #migaku-custom-stats-vue-container .MCS__stat-label { font-size: 12px; line-height: 1.3 }\n  #migaku-custom-stats-vue-container .MCS__stat-value { font-size: 18px; margin-bottom: 2px }\n  #migaku-custom-stats-vue-container .UiTypo__heading4 { font-size: 14px; margin: 6px 0 0 }\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) .NativeStatsCard,\n  #migaku-custom-stats-vue-container .MCS__card-content:not(.-no-events) :is(#original-stats-card-container,#original-streak-hero-container) {\n    height: auto;\n  }\n  #migaku-custom-stats-vue-container .MCS__character-chart { margin-bottom: 10px }\n  #migaku-custom-stats-vue-container .MCS__character-grid { grid-auto-rows: max-content; align-content: start; gap: 6px }\n  #migaku-custom-stats-vue-container .NativeStatsCard .StatisticV2__activityCard {\n    padding: 12px;\n    min-height: auto;\n  }\n}\n\n\n/* Allow room for the forecast without changing saved widget dimensions. */\n#migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .Statistic__card {\n  display: flex;\n  flex-direction: column;\n  align-items: stretch;\n}\n#migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .Statistic__card > div:last-child {\n  min-height: 0;\n  flex: 1 1 auto;\n}\n#migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .Statistic__title {\n  margin-bottom: 4px;\n}\n.MCS__forecast, .MCS__outlook, .MCS__pace {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 1px 8px;\n}\n.MCS__forecast {\n  justify-content: space-between;\n  flex: none;\n  font: 500 13px/1.5 system-ui, sans-serif;\n  margin-bottom: 4px;\n  font-variant-numeric: tabular-nums;\n}\n.MCS__forecast span { opacity: .8 }\n.MCS__outlook strong { font-size: 15px }\n@media (min-width: 681px) {\n  #migaku-custom-stats-vue-container [data-card-id=\"CardsDue\"] .MCS__floating-button {\n    top: 0 !important;\n    right: 4px !important;\n    height: 36px;\n    min-height: 0;\n    padding: 4px;\n  }\n}\n\n/* Native top layer keeps the picker clear of the grid and floating controls. */\nhtml:has(dialog.MCS__decks[open]), body:has(dialog.MCS__decks[open]) {\n  overflow: hidden;\n  overscroll-behavior: none;\n}\ndialog.MCS__decks[open] {\n  --room: calc(var(--deck-height, 100dvh) - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));\n  --line: #8988bd44;\n  --accent: #adf8e6;\n  position: fixed;\n  inset: calc(var(--deck-top, 0px) + 12px + env(safe-area-inset-top, 0px)) 0 auto;\n  margin: max(0px, (var(--room) - 620px) / 2) auto 0;\n  display: flex;\n  flex-direction: column;\n  box-sizing: border-box;\n  width: min(440px, 94vw);\n  height: fit-content;\n  max-height: min(620px, var(--room));\n  padding: 0 14px;\n  overflow: hidden;\n  border: 1px solid var(--line);\n  border-radius: 20px;\n  background: #1e2043;\n  color: #fff;\n  color-scheme: dark;\n  box-shadow: 0 14px 48px #07021d55;\n  font: 500 15px/1.35 system-ui, sans-serif;\n  text-align: left;\n}\ndialog.MCS__decks[data-theme=\"light\"] {\n  --accent: #146858;\n  color-scheme: light;\n  color: #171839;\n  background: #fff;\n}\ndialog.MCS__decks::backdrop { background: #06031c99 }\n.MCS__decks [hidden] { display: none !important }\n.MCS__decks :is(header, footer), .MCS__deckList > div, .MCS__deckList label {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n.MCS__decks :is(header, footer) {\n  flex: none;\n  padding: 9px 0;\n}\n.MCS__decks strong { flex: 1; font-size: 18px }\n.MCS__decks output { flex: 1; font-size: 13px; font-variant-numeric: tabular-nums }\n.MCS__decks button, .MCS__decks input[type=\"search\"] {\n  box-sizing: border-box;\n  background: #8882cf20;\n  color: inherit;\n  border: 1px solid var(--line);\n  border-radius: 10px;\n  padding: 6px 11px;\n  min-height: 38px;\n  font: inherit;\n}\n.MCS__decks input[type=\"search\"] { margin-bottom: 8px; width: 100%; font-size: 16px; flex: none }\n.MCS__decks button { cursor: pointer; font-size: 14px; font-weight: 600 }\n.MCS__decks button:is(:hover, :focus-visible) { border-color: currentColor }\n.MCS__decks :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }\n.MCS__decks footer button:last-child { background: #5549ac; color: white; padding-inline: 16px }\n.MCS__decks button:disabled { opacity: .48; cursor: default }\n.MCS__deckList {\n  overflow-y: auto;\n  min-height: 0;\n  touch-action: pan-y;\n  overscroll-behavior: contain;\n  -webkit-overflow-scrolling: touch;\n  border-block: 1px solid var(--line);\n}\n.MCS__deckList > div + div { border-top: 1px solid var(--line) }\n.MCS__deckList label {\n  flex: 1;\n  min-width: 0;\n  overflow-wrap: anywhere;\n  cursor: pointer;\n  min-height: 48px;\n  padding: 5px 0;\n  box-sizing: border-box;\n}\n.MCS__deckList input[type=\"checkbox\"] {\n  appearance: auto;\n  flex: none;\n  width: 20px;\n  height: 20px;\n  margin: 0 2px;\n  accent-color: #6758db;\n}\n.MCS__deckList button { color: var(--accent); background: transparent; margin-right: 3px }\n.MCS__deckList p { padding: 12px }\n@media (max-height: 420px) {\n  .MCS__decks :is(header,footer) { padding: 3px 0 }\n}\n.MCS__target {\n  font: inherit;\n  color: inherit;\n  background: #8882cf22;\n  border: 1px solid #8882cf66;\n  border-radius: 9px;\n  min-height: 32px;\n  padding: 2px 7px;\n  cursor: pointer;\n}\n.MCS__pace { gap: 4px 6px }\n@media(max-width: 380px) {\n  .MCS__pace { font-size: 12px; column-gap: 4px }\n}\ndialog.MCS__retention[open] {\n  width: min(390px, 94vw);\n  inset: 0;\n  margin: auto;\n  max-height: 90dvh;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n}\n.MCS__retention label {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  gap: 8px;\n  padding: 5px 0;\n}\n.MCS__retention input[type=\"number\"] {\n  box-sizing: border-box;\n  width: 110px;\n  font: inherit;\n  font-size: 16px;\n  color: inherit;\n  background: #8882cf20;\n  border: 1px solid var(--line);\n  padding: 7px;\n  border-radius: 9px;\n  min-height: 40px;\n}\n.MCS__retention input:disabled { opacity: .55 }\n.MCS__retention p { font-size: 13px; margin: 0 0 6px; opacity: .85 }\n.MCS__retention footer { justify-content: flex-end }\n\n.MCS__retention label:has(input[type=\"radio\"]) {\n  justify-content: flex-start;\n  min-height: 36px;\n  cursor: pointer;\n}\n.MCS__retention input[type=\"radio\"] {\n  appearance: auto;\n  width: 20px;\n  height: 20px;\n  margin: 0;\n  accent-color: #7866dc;\n}\n.MCS__retention b { margin-left: auto; color: var(--accent) }\n.MCS__custom { display: flex; align-items: center; justify-content: space-between }\n\n/* Review accuracy. Keep the table independent of the draggable grid. */\n.MCS__accuracy {\n  --pass-ink:#64ead0; --miss-ink:#ff98b6; --muted:#c0bfdf; --tint:#8185da20;\n  --panel:#292b5c; --ink:#faf9ff;\n  color:var(--ink); background:var(--background-elevation-1,var(--panel));\n  border-radius:var(--mcs-card-radius,20px); padding:18px 22px 14px; margin:0 10px 12px;\n  box-shadow:var(--mcs-card-shadow,none); font:500 15px/1.3 system-ui,sans-serif;\n  font-variant-numeric:tabular-nums; min-width:0;\n}\n.MCS__accuracy[data-theme=light] {\n  --pass-ink:#007665; --miss-ink:#bc315b; --muted:#595e7a; --tint:#636bbd15;\n  --panel:white; --ink:#242641;\n}\n.MCS__accuracy header,.MCS__accuracyNav,.MCS__accuracy header div{display:flex;align-items:center;gap:6px}\n.MCS__accuracy header{justify-content:space-between;flex-wrap:wrap}\n.MCS__accuracy header strong{font-size:20px;letter-spacing:-.4px;font-weight:800}\n.MCS__accuracy header div{padding:3px;gap:2px;border-radius:12px;background:var(--tint)}\n.MCS__accuracy button,.MCS__accuracy select{\n  color:inherit;background:transparent;border:none;border-radius:9px;min-height:34px;\n  padding:0 14px;cursor:pointer;font:600 14px system-ui;touch-action:manipulation;\n}\n.MCS__accuracy button[aria-pressed=true]{background:#6956c6;color:white;box-shadow:0 1px 5px #09083326}\n.MCS__accuracy button:disabled{opacity:.3;cursor:default}\n.MCS__accuracy button:not(:disabled):hover,.MCS__accuracy select:hover{box-shadow:inset 0 0 0 1px #9996d9}\n.MCS__accuracyNav{margin:8px 0;color:var(--muted);font-size:14px}\n.MCS__accuracyNav span{text-align:center}\n.MCS__accuracyNav button,.MCS__accuracy select{background:var(--tint);color:var(--ink)}\n.MCS__accuracyNav button{font:500 25px/1 system-ui;padding:0;width:36px;flex-shrink:0}\n.MCS__accuracy select{\n  margin-left:auto;padding:0 24px 0 10px;width:auto;-webkit-appearance:none;appearance:none;\n  background-image:linear-gradient(45deg, transparent 50%, currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);\n  background-size:5px 5px;background-position:right 13px center,right 8px center;background-repeat:no-repeat;\n}\n.MCS__accuracy option{color:var(--ink);background:var(--panel)}\n.MCS__accuracyRows{max-height:430px;overflow:auto;overscroll-behavior:contain}\n.MCS__accuracy table{width:100%;border-spacing:0;border-collapse:separate;text-align:right;font-size:inherit;color:inherit}\n.MCS__accuracy :is(th,td){text-align:right;padding:6px 9px;vertical-align:middle;white-space:nowrap}\n.MCS__accuracy th{font-weight:600}\n.MCS__accuracy th:first-child{text-align:left}\n.MCS__accuracy tr>*:first-child{border-radius:8px 0 0 8px}\n.MCS__accuracy tr>*:last-child{border-radius:0 8px 8px 0}\n.MCS__accuracy thead th,.MCS__accuracy tfoot :is(th,td){position:sticky;background:var(--background-elevation-1,var(--panel));z-index:1}\n.MCS__accuracy thead th{top:0;font-size:13px;color:var(--muted)}\n.MCS__accuracy tfoot :is(th,td){bottom:0;font-weight:750;border-top:1px solid var(--tint)}\n.MCS__accuracy tbody tr:nth-child(even){background:var(--tint)}\n.MCS__accuracy .is-today{background:#9e86ff27}\n.MCS__accuracy .is-correct{color:var(--pass-ink);font-weight:700}\n.MCS__accuracy .is-incorrect{color:var(--miss-ink);font-weight:700}\n.MCS__accuracy small{color:var(--muted);font:500 12px/1.2 system-ui;font-variant-numeric:tabular-nums;display:inline-block;min-width:3em;margin-left:4px}\n.MCS__accuracy .MCS__split{width:55%;padding-inline:12px}\n.MCS__accuracy i{display:block;height:8px;overflow:hidden;border-radius:5px;background:var(--tint)}\n.MCS__accuracy i[style*=\"--pass\"]{background:#fb80a3}\n.MCS__accuracy i::before{content:\"\";display:block;width:var(--pass,0%);height:100%;background:#32cdb2}\n.MCS__accuracy p{font-size:13px;color:var(--muted);margin:9px 0 0}\n@media (max-width:740px) {\n  .MCS__accuracy{margin:0 0 10px;padding:12px;font-size:14px;border-radius:16px}\n  .MCS__accuracy header strong{font-size:17px}\n  .MCS__accuracy button[aria-pressed]{font-size:13px;padding:0 9px}\n  .MCS__accuracyNav{gap:4px;font-size:13px}\n  .MCS__accuracyNav button{width:32px}\n  .MCS__accuracy select{padding-left:7px;font-size:13px}\n  .MCS__accuracy :is(th,td){padding:5px 4px}\n  .MCS__accuracy .MCS__split{padding:0 4px;width:auto;min-width:32px}\n  .MCS__accuracy thead th,.MCS__accuracy p{font-size:12px}\n  .MCS__accuracy small{display:block;min-width:0;margin:1px 0 0;font-size:11px}\n  .MCS__accuracy i{height:6px}\n}\n@media (max-width:365px) {\n  .MCS__accuracy{padding:10px;font-size:13px}\n  .MCS__accuracy header strong{font-size:16px}\n  .MCS__accuracy button[aria-pressed]{padding:0 6px}\n  .MCS__accuracyNav{font-size:12px}\n  .MCS__accuracy .MCS__split{min-width:10px}\n}\n");
   function findStatisticsPage(root = document) {
     for (const version2 of ["modern", "legacy"]) {
       const page = root.querySelector(version2 === "modern" ? ".StatisticV2" : ".Statistic");
@@ -12101,6 +12335,15 @@ line.match(/(\w+\.vue[?:])/)
     });
   }
   refreshStats = scheduleReconcile;
+  readSavedAccuracy = async lang => {
+    try {
+      const day = getChartDayNumber(getStudyDate());
+      const db = await loadDatabase();
+      return readAccuracy(db, lang, APP_SETTINGS.DEFAULT_DECK_ID, day, day).total;
+    } finally {
+      if (!mounted && !onStatsRoute()) clearDatabaseCache();
+    }
+  };
   scheduleReconcile();
   function scheduleStudyRollover() {
     window.setTimeout(() => {

@@ -7,7 +7,7 @@ Four independent Tampermonkey scripts for desktop and mobile browsers, plus an o
 | [Migaku Card Badge](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Card-Badge.user.js) | Review counts, a leech finder, word tracking and a [mining list](#tracked-words) in Collection |
 | [MigakuPopupExtended](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js) | Academy notes and links, dictionary shortcuts, verb breakdowns, kanji counts and word tracking during reviews |
 | [Migaku Mobile](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Mobile.user.js) | A fixed dark palette on touch devices, independent of the iOS appearance setting |
-| [Migaku Custom Stats](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Custom-Stats.user.js) | Charts by sguadalupe, with a two-week review forecast and compact mobile dashboard |
+| [Migaku Custom Stats](https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/Migaku-Custom-Stats.user.js) | Charts by sguadalupe, [review accuracy](#review-accuracy) on the study summary and dashboard, and a two-week forecast |
 | [iPhone ZIP with all four scripts](https://github.com/final-cymbal/migaku-userscripts/raw/refs/heads/main/Migaku-iPhone-Update.zip) | The same scripts as above in a single Tampermonkey import |
 | [Local player snippet](Migaku-Player-Shortcuts.txt) | Kanji lookup and top shortcuts inside the Migaku player |
 
@@ -40,7 +40,7 @@ These scripts run on the Migaku website. The native iOS app does not load browse
 
 **Migaku Mobile 2.0** applies Migaku's dark palette on the Study website. It isolates the app's automatic colour preference from phone changes and leaves saved theme and swipe settings alone. Use Migaku's own swipe option. If iOS Dark Mode still blanks the page, exclude study.migaku.com from any separate Safari darkening extension or temporarily switch iOS to Light and reload. The mobile palette stays dark even with iOS in Light.
 
-**Custom Stats** starts its chart libraries when you first open Statistics. It stacks charts in a single column on narrow screens. The **Decks** and **Layout** buttons sit above the charts. Tap **Layout** to edit the original grid. The compact view follows the saved order without changing your layout.
+**Custom Stats** stacks charts in a single column on narrow screens. The **Decks** and **Layout** buttons sit above the charts. Tap **Layout** to edit the original grid. The compact view follows the saved order without changing your layout.
 
 If an early ZIP install has updates disabled or no update URL, use the ZIP above once. If `raw.githubusercontent.com` is blocked on your network, the ZIP also works for manual updates.
 
@@ -49,6 +49,14 @@ If an early ZIP install has updates disabled or no update URL, use the ZIP above
 Open **Decks** and uncheck decks you want to leave out, or tap **Only** beside one deck and tick any others to include. **Apply** updates the charts together. The list scrolls between the fixed controls. Use search on long lists, **Select all** to reset, or **Cancel** to discard changes.
 
 Custom Stats remembers the selection per language on this device, independently of Card Stats. New decks are included automatically unless you used **Only** to stick to a single deck. The native Migaku streak and activity panels keep their original scope.
+
+### Review accuracy
+
+The [study summary](https://study.migaku.com/study-summary) shows today's correct and incorrect percentages and counts across all decks in the current language. It includes earlier sessions from the same study day. **Saved today** means the live count was unavailable and the last local snapshot may be behind.
+
+Open **Statistics → Review accuracy** for the selected decks. **Daily** shows the last 7 or 28 days, including today. Use the arrows to browse earlier periods. Each graded card counts once per study day. A miss still counts after a successful retry. New-card introductions are excluded. **Overall** uses the card counts, so a busy day weighs more than a short one.
+
+**By time** groups the same results by the local time of the first graded attempt. A review before 04:00 belongs to the previous study day. Cards without a usable time count toward daily accuracy only.
 
 ### How many cards will I see next week?
 
@@ -233,6 +241,7 @@ python3 tools/player.py
 python3 tests/release.py
 python3 tests/snapshot.py
 node tests/forecast.mjs
+node tests/accuracy.mjs
 node tests/mining.mjs
 node tests/tracking.mjs
 node tests/verbs.mjs
