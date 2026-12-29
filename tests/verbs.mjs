@@ -8,6 +8,15 @@ assert.ok(start>0 && end>start);
 const {match,run,load}=new Function(code.slice(start,end)+';return {match:verbForms(),run:verbMatches,load:verbLexicon}')();
 
 const cases=[
+  ['稼ぐ','稼げる','Potential'],['稼ぐ','稼げない','Potential|Negative','v5g'],
+  ['稼ぐ','稼げれば','Potential|Conditional ば'],['稼ぐ','稼げたら','Potential|たら-form'],
+  ['稼ぐ','稼げ','Imperative'],['稼ぐ','稼げば','Conditional ば'],
+  ['読む','読めた','Potential|Past'],['買う','買えます','Potential|Polite'],
+  ['書く','書けませんでした','Potential|Polite|Negative|Past'],
+  ['話す','話せなかった','Potential|Negative|Past'],['待つ','待てる','Potential'],
+  ['死ぬ','死ねない','Potential|Negative'],['遊ぶ','遊べて','Potential|て-form'],
+  ['帰る','帰れない','Potential|Negative'],['泳ぐ','泳げる','Potential'],
+  ['読む','読めている','Potential|て-form|ている'],
   ['抑える','抑えておかない','て-form|ておく|Negative','v1'],
   ['書く','書いておかなかった','て-form|ておく|Negative|Past'],
   ['読む','読んでおかなくても','て-form|ておく|Negative|て-form|ても'],
@@ -80,7 +89,9 @@ const reject=[
   ['帰る','帰らなければならません'],['する','しねばならない'],['行く','行かないといけ'],
   ['読む','読んでよかった'],['行く','行かなくてよかった'],['言う','言ってはいけなく'],
   ['食べる','食べ'],['食べる','食べたく'],['食べる','食べじゃった'],
-  ['食べる','食べれる'],['読む','読めた'],['読む','読まされた'],['読む','読んちゃった'],
+  ['食べる','食べれる'],['読む','読めたい'],['読む','読まされた'],['読む','読んちゃった'],
+  ['稼ぐ','稼ける'],['稼ぐ','稼げる','v5k'],['稼ぐ','稼げる','noun'],
+  ['稼ぐ','稼げように'],['稼ぐ','稼げれる'],['来る','来れる'],['する','すれる'],
   ['見る','見たそう'],['見る','見っちゃった'],['行く','行いた'],['書く','書った'],
   ['来る','来った'],['来る','来た','v5r'],['する','すった'],['切る','切た'],
   ['読む','詠んだ'],['売る','売った',''],['入る','入れた'],['食べる','食べた','noun'],
@@ -120,7 +131,12 @@ const examples=[
   ['ここで泳いじゃダメだよ。書かなくても良い。','泳いじゃダメだ 書かなくても良い'],
   ['友達とケンカして腹が立ってる。大声で叫びたい。','ケンカして 立ってる 叫びたい'],
   ['本当だと言うのなら、証拠を出せ！それができなければ、原因を排除するまでだ！','言う 出せ できなければ 排除する'],
-  ['出せ。出せるかな。',''],
+  ['出せ。出せるかな。','出せる'],
+  ['一億円稼げるように。','稼げる'],
+  ['あと１０００円稼げた。','稼げた'],
+  ['日本語が話せるようになった。','話せる'],
+  ['本が読めた。外で遊べない。','読めた 遊べない'],
+  ['稼げるみたい。聞けそう。来れる。',''],
   ['彼は反抗するばかりで、私の言う事も聞きもしない。困った人だ。','反抗する 言う 聞きもしない 困った'],
   ['表情が変わらなくてよく分からない人だ。','変わらなくて 分からない'],
   ['風で家が飛んじまうよ～。','飛んじまう'],
@@ -134,7 +150,7 @@ const examples=[
   ['店が出来た。','出来た'],
   ['初めての店。嫌いじゃないけど好きでもない。',''],
   ['行った。',''], // also 行う. Without a trusted lemma, abstain.
-  ['聞き取れない。食べたくなる。読んだXYZ。',''],
+  ['聞き取れない。食べたくなる。読んだXYZ。','聞き取れない'],
   ['食べる','']
 ];
 for (const [text,expected] of examples) {
@@ -152,6 +168,21 @@ console.log('Full-line tests passed with missing and partial Migaku tags.');
 
 // Explicit selections establish both boundaries, even with no useful tag.
 const exact=(text,...tokens)=>run([line(text,...tokens)],table,true);
+// Some cards use the inflected spelling as their dictionary headword.
+for (const tokens of [[], [['稼げる','稼ぐ','v5g']], [['稼げる','稼げる','v1']], [['稼げ','稼げる']], [['稼','稼','noun']]]) {
+  const [hit]=run([line('一億円稼げるように願う。',...tokens)],table);
+  assert.deepEqual(hit,{lemma:'稼ぐ',surface:'稼げる',tags:['Potential'],before:'一億円',after:'ように願う。'});
+  assert.deepEqual(exact('稼げる',...tokens),[{...hit,before:'',after:''}]);
+}
+assert.deepEqual(exact('読めない',['読め','読める','v1'])[0].tags,['Potential','Negative']);
+for (const word of ['開ける','抜ける','入れる','見える','分かれる','聞こえる']) {
+  assert.deepEqual(exact(word),[{lemma:word,surface:word,tags:['Plain'],before:'',after:''}]);
+}
+assert.deepEqual(run([line('架空稼げる。')],table),[]);
+assert.deepEqual(run([line('稼げる。',['稼げる','稼げる','noun'])],table),[]);
+const underlined=[];
+run([line('十万円稼げるように願う。')],table,false,(l,a,b)=>underlined.push(l.text.slice(a,b)));
+assert.deepEqual(underlined,['稼げる','願う']);
 for (const [text,lemma] of [['しなければいけないと','する'],['応援しなければいけないと','応援する']]) {
   assert.deepEqual(exact(text),[{lemma,surface:text.slice(0,-1),tags:['Must','なければ + いけない'],before:'',after:'と'}]);
 }
@@ -178,13 +209,16 @@ console.log('Selected verb checks passed for complete forms, partial selections 
 const renderEnd=code.indexOf('function selectedCardVerb(',end);
 assert.ok(renderEnd>end);
 const element=(tag,cls,text)=>({tag,text,children:[],append(...items){this.children.push(...items);}});
-const render=new Function('createElement',code.slice(end,renderEnd)+';return renderVerbs;')(element);
+const render=new Function('createElement',code.slice(code.indexOf('function potentialForm(',start),renderEnd)+';return renderVerbs;')(element);
 function displayed(result) {
   const body=element();
   render(body,[result]);
   return body.children[0].children[0].children.map(node=>node.text);
 }
 assert.deepEqual(displayed(exact('持って')[0]),['持つ','て-form']);
+assert.deepEqual(displayed(exact('稼げる')[0]),['稼ぐ','Potential (can)']);
+assert.deepEqual(displayed(exact('聞き取れない')[0]),['聞き取る','Potential (can’t)','Negative']);
+assert.deepEqual(displayed(exact('読めなかった')[0]),['読む','Potential (couldn’t)','Negative','Past']);
 assert.deepEqual(displayed(run([line('兄に持って行った。')],table)[0]),['持つ','て-form']);
 assert.deepEqual(displayed(exact('読んで')[0]),['読む','て-form']);
 assert.deepEqual(displayed(exact('話してて')[0]),['話す','ている (short)','て-form']);

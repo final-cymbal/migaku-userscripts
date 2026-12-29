@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.12.0
+// @version      0.13.0
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.meta.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
@@ -22,7 +22,7 @@
 
 // Original MigakuPopupExtended 0.1.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Upstream project: https://github.com/SebastianGuadalupe/MigakuPopupExtended
-// Modified by final-cymbal on 2026-12-27. This fork adds Academy notes, review
+// Modified by final-cymbal on 2026-12-29. This fork adds Academy notes, review
 // shortcuts, verb breakdowns, word tracking, word previews and fallback handling.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
@@ -2344,7 +2344,7 @@
           (/^v[15]|[一五]段/.test(tag) && /(?:する|^来る|^くる)$/.test(lemma))) return;
       const known=ichidan.has(lemma) || godanRu.has(lemma);
       if (!tag && !known && !/^(?:行く|来る|する|聞く|書く|歩く|泳ぐ|遊ぶ|読む|飲む|思う|言う|買う|会う|使う|話す|待つ|持つ|死ぬ)$/.test(lemma)) return;
-      // stem, negative stem, te-form, volitional, conditional, causative, (ra)reru
+      // stem, negative stem, te-form, volitional, conditional, causative, (ra)reru, godan potential
       if (lemma==='する' || /^(?:[\p{Unified_Ideograph}々]{2,}|[ァ-ヺ][ァ-ヺー]{1,9})する$/u.test(lemma)) {
         const n=lemma.slice(0,-2);
         return ['し','し','して','しよう','すれば','させ','され'].map(s=>n+s);
@@ -2368,14 +2368,14 @@
       if (!row) return;
       const [a,i,regular,o,e]=row;
       const te=/(?:行く|いく)$/.test(lemma) ? 'って' : regular;
-      return [i,a,te,o+'う',e+'ば',a+'せ',a+'れ'].map(s=>root+s);
+      return [i,a,te,o+'う',e+'ば',a+'せ',a+'れ',e].map(s=>root+s);
     }
 
     return function match(lemma, pos, surface) {
       const parts=base(lemma,pos);
       if (!parts) return;
       if (surface===lemma) return ['Plain'];
-      const [stem,neg,te,volitional,conditional,cause,voice]=parts;
+      const [stem,neg,te,volitional,conditional,cause,voice,potential]=parts;
       // Check the entire candidate. No longest-prefix fallback on an unfamiliar ending.
       function inflect(stem,neg,te) {
         const past=te.slice(0,-1)+(te.endsWith('で')?'だ':'た');
@@ -2416,6 +2416,15 @@
       if (surface===stem+'ながら') return ['ながら'];
       const plain=inflect(stem,neg,te);
       if (plain) return plain.split('|');
+      // Only godan verbs have this distinct potential. 稼ぐ → 稼げる then
+      // inflects like an ichidan verb. The bare e-stem is still a command.
+      if (potential && surface.startsWith(potential) && !ichidan.has(potential+'る') &&
+          /\p{Unified_Ideograph}/u.test(lemma)) {
+        if (surface===potential+'る') return ['Potential'];
+        if (surface===potential+'れば') return ['Potential','Conditional ば'];
+        const more=inflect(potential,potential,potential+'て');
+        if (more && !more.startsWith('Want to')) return ['Potential',...more.split('|')];
+      }
       // Mark the *ending*, never infer passive, potential or honorific meaning.
       const voiceForm=(voice===stem+'られ' || lemma==='くる') ? 'られる' : 'れる';
       for (const [derived,label] of [[cause,'Causative'],[cause+'られ','Causative|られる'],
@@ -2548,10 +2557,12 @@
         const ending=full.slice(n);
         if (exact && ending && ending!=='と') break;
         const adverb=/^\p{Unified_Ideograph}/u.test(next) && /^(?:よく|もう|また|すぐ|まだ|あまり|どう)$/.test(ending);
-        if (ending && !adverb && !final.test(ending)) continue;
+        const purpose=!exact && /^ように(?:な[らりるれろっ][ぁ-ゖ]*|し[ぁ-ゖ]*|する)?$/u.test(ending);
+        if (ending && !adverb && !purpose && !final.test(ending)) continue;
         const surface=full.slice(0,n);
         const tags=match(lemma,pos,surface);
         if (!tags) continue;
+        if (purpose && tags[0]!=='Plain' && !/(?:る|ない)$/u.test(surface)) continue;
         if (tags.at(-1)==='て-form' && ending && !adverb && !/^(?:よ|ね|よね|さ)$/.test(ending)) continue;
         if (!exact && tags[0]==='Plain' && text.trim()===surface) continue;
         if (!exact && tags[0]==='Imperative' && (ending || !/^[！!]/u.test(next))) continue;
@@ -2571,6 +2582,9 @@
         const add=({lemma,pos,stem})=>{
           if (!text.startsWith(stem,start)) return;
           const item=candidate(text,start,lemma,pos,stem);
+          // Keep independently listed verbs such as 開ける and 抜ける.
+          // Their spelling alone cannot establish ability.
+          if (item?.tags[0]==='Potential' && entries(ch).some(e=>e.lemma===potentialForm(item))) return;
           if (item) options.set(lemma,item);
         };
         // Inside an apparent compound, require an explicit word boundary
@@ -2599,7 +2613,15 @@
           const stem=lemma.endsWith('する') ? lemma.slice(0,-2) : lemma==='くる' ? '' : lemma.slice(0,-1);
           if (text.startsWith(stem,start)) {
             anchored=candidate(text,start,lemma,pos,stem);
-            if (anchored) options.set(lemma,anchored);
+            // Migaku can supply the derived form itself as a v1 lemma.
+            // A unique local derivation takes precedence over that alias.
+            for (const option of options.values()) {
+              if (option.tags[0]==='Potential' && lemma===potentialForm(option)) {
+                anchored=options.size===1 ? option : null;
+                break;
+              }
+            }
+            if (anchored) options.set(anchored.lemma,anchored);
           }
         }
         if (!options.size) continue;
@@ -2608,6 +2630,7 @@
         if (!exact && token && /^(?:noun|名詞|adjective|形容詞|助詞|助動詞)/i.test(pos)) {
           const [only]=options.values();
           const extended=only.lemma.endsWith('する') || only.tags.includes('も + する') ||
+            (only.tags[0]==='Potential' && token.end<=start+only.lemma.length-1) ||
             (only.tags.includes('ている (short)') && token.end<=start+only.surface.length-2);
           if (!extended || start+only.surface.length<=token.end) continue;
         }
@@ -2616,8 +2639,9 @@
         // Do not salvage the last kanji of an unknown or ambiguous compound.
         // A noun can directly precede a verb in casual speech (particle dropped).
         const before=text.slice(0,start), after=text.slice(start+item.surface.length);
+        const amount=left==='円' && /[0-9０-９〇一二三四五六七八九十百千万億兆]円$/u.test(before);
         if (!anchored && /\p{Unified_Ideograph}/u.test(left) &&
-            !(item.tags[0]==='Plain' && /^と(?:$|[\s、。])/u.test(after) &&
+            !amount && !(item.tags[0]==='Plain' && /^と(?:$|[\s、。])/u.test(after) &&
               /\p{Unified_Ideograph}{2,}$/u.test(before))) continue;
         // These can be independent adverbs or fixed expressions.
         if (!exact && !anchored && /^(?:初めて|極めて|改めて|果たして|決して|敢えて|従って|至って|去る|思い切って|次いで|戦いで|於ける)$/.test(item.surface)) continue;
@@ -2635,6 +2659,11 @@
     return results;
   }
 
+  // A godan e-stem replaces the last kana without changing the length.
+  function potentialForm({lemma,surface}) {
+    return surface.slice(0,lemma.length)+'る';
+  }
+
   function renderVerbs(body,results) {
     for (const {lemma,surface,tags,before,after} of results) {
       const row=createElement('section','verb');
@@ -2643,6 +2672,11 @@
       // A た-form before a noun can describe a state, e.g. 困った子供.
       const modifies=tags.at(-1)==='Past' && /^[\p{Unified_Ideograph}ァ-ヺ]/u.test(after);
       const labels=tags.map(tag=>tag==='Plain' ? 'Dictionary form' : tag==='Past' && modifies ? 'た-form' : tag);
+      if (tags[0]==='Potential') {
+        const past=tags.includes('Past') && !modifies;
+        const ability=tags.includes('Negative') ? (past?'couldn’t':'can’t') : (past?'could':'can');
+        labels[0]='Potential ('+ability+')';
+      }
       if (labels.length>1 && labels[0]==='て-form' && labels.at(-1)==='て-form') labels.shift();
       for (const label of labels) forms.append(createElement('span','',label));
       const sentence=createElement('div','example');
@@ -2652,6 +2686,9 @@
       sentence.append(left.length>17 ? '…'+left.slice(-15) : left,createElement('u','',surface),
         right.length>17 ? right.slice(0,15)+'…' : right);
       row.append(forms,sentence);
+      if (tags[0]==='Potential') {
+        row.append(createElement('small','',lemma+' → '+potentialForm({lemma,surface})));
+      }
       if (tags.includes('られる') || tags.includes('れる')) {
         row.append(createElement('small','',tags.includes('Causative')
           ? 'Causative + られる often means “be made to …” (causative-passive). Check the context.'
