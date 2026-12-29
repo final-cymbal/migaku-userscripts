@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Custom Stats
 // @namespace    http://tampermonkey.net/
-// @version      0.7.0
+// @version      0.8.0
 // @author       sguadalupe
 // @description  More stats for Migaku Memory.
 // @license      GPL-3.0
@@ -17,7 +17,7 @@
 // Original Migaku Custom Stats 0.3.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Original script: https://greasyfork.org/scripts/532595
 // Upstream source: https://github.com/SebastianGuadalupe/MigakuStats
-// Modified by final-cymbal on 2026-12-28 for offline dependencies, shared updates, compact layout, deck filters, forecasts and review accuracy.
+// Modified by final-cymbal on 2026-12-29 for offline dependencies, shared updates, compact layout, deck filters, forecasts and review accuracy.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
 // Source and build instructions: https://github.com/final-cymbal/migaku-userscripts
@@ -5537,16 +5537,23 @@ line.match(/(\w+\.vue[?:])/)
       db.exec(sql, [language, ...(all ? [] : [deckId]), ...args])[0]?.values || [];
     try {
       const days = query(`SELECT CAST(r.cardId AS TEXT), r.day, MIN(r.type), COUNT(*),
-          MAX(CASE WHEN c.interval > 0 THEN c.balancedDue END)
+          MAX(CASE WHEN c.interval > 0 THEN c.balancedDue END), MIN(NULLIF(r.type, 0))
         FROM review r JOIN card c ON c.id = r.cardId ${filter}
         AND r.del = 0 AND r.type IN (0,1,2) AND r.day BETWEEN ? AND ?
         GROUP BY r.cardId, r.day ORDER BY r.cardId, r.day`,
         today - sampleDays - forecastDaysAhead - gaps.at(-2), today);
-      const scheduled = gaps.map(series);
-      for (const [due, interval, count] of query(`SELECT c.balancedDue, c.interval, COUNT(*)
-        FROM card c ${filter} AND c.interval > 0 AND c.balancedDue > 0 AND c.balancedDue <= ?
-        GROUP BY c.balancedDue, c.interval`, today + forecastDaysAhead)) {
-        scheduled[gapGroup(interval)][Math.max(0, due - today)] += count;
+      // Compare actual study gaps on both sides. A balanced date or a
+      // backlog can put a card in a different bucket than its nominal interval.
+      const scheduled = gaps.map(series), lastDay = new Map();
+      for (const [id, day, , , due] of days) {
+        if (due > 0 && due <= today + forecastDaysAhead) lastDay.set(id, day);
+      }
+      for (const [id, due, interval] of query(`SELECT CAST(c.id AS TEXT), c.balancedDue, c.interval
+        FROM card c ${filter} AND c.interval > 0 AND c.balancedDue > 0 AND c.balancedDue <= ?`,
+        today + forecastDaysAhead)) {
+        const offset = Math.max(0, due - today);
+        const gap = lastDay.has(id) ? today + offset - lastDay.get(id) : Math.max(offset, interval);
+        scheduled[gapGroup(gap)][offset]++;
       }
       // During a break from new cards, recent introductions may provide no
       // evidence about returns. Sample older first studies with complete follow-up,
@@ -5574,54 +5581,58 @@ line.match(/(\w+\.vue[?:])/)
   const recency = Array.from({length: sampleDays + forecastDaysAhead + 1},
     (_, age) => 1 + 3 * 2 ** (-(age - 1) / 3));
 
-  // Measure the chance of seeing the same card on each subsequent day, not
-  // merely its next interval. Only originally scheduled cards and new starts
-  // seed a forecast. A predicted return must never seed another return.
+  // Estimate the next date separately for each study gap and grade. For a
+  // sparse group, fall back to complete historical follow-ups of the same card.
   function fitForecast(days, today, scheduled, olderStarts, settings = {}) {
     const cohort = () => ({
       recent: 0, weighted: 0, samples: series(), seen: series(), cards: series(), reviews: series(),
-      first: series(), earlier: series(), old: series(), decisions: 0, next: series(), nextWeight: 0
+      old: series(), decisions: 0, next: series(), nextWeight: 0
     });
     const groups = gaps.map(() => [cohort(), cohort()]);
     const fresh = cohort();
     let startedToday = 0, starts28 = 0, oldest = 0;
+    let graded = 0, correct = 0;
     for (let i = 0; i < days.length; i++) {
-      const [id, day, type, , booked] = days[i];
+      const [id, day, type, , booked, grade = type] = days[i];
       const age = today - day;
+      if (age < 0 || age > sampleDays + forecastDaysAhead) continue;
+      const prev = days[i - 1];
+      const gap = prev && prev[0] === id ? day - prev[1] : Infinity;
+      const bucket = groups[gapGroup(gap)];
+      const g = type === 0 ? fresh : bucket[type - 1];
+      const weight = recency[Math.max(1, age)];
+      const next = days[i + 1];
+      // Today's grades are incomplete, but a newly assigned future date
+      // already tells us about spacing. A later study supersedes a booking.
+      if (type && age <= 7 && (!settings.previous || day >= settings.since)) {
+        const interval = next && next[0] === id ? next[1] - day : booked >= today ? booked - day : 0;
+        if (Number.isInteger(interval) && interval > 0) {
+          g.decisions++;
+          g.nextWeight += weight; // Includes cards scheduled beyond the horizon.
+          if (interval <= forecastDaysAhead) g.next[interval] += weight;
+        }
+      }
       if (!age) {
         if (type === 0) startedToday++;
         continue;
       }
-      if (age < 0 || age > sampleDays + forecastDaysAhead) continue;
       if (type === 0 && age <= 28) starts28++;
       oldest = Math.max(oldest, age);
-      const prev = days[i - 1];
-      const gap = prev && prev[0] === id ? day - prev[1] : Infinity;
-      const g = type === 0 ? fresh : groups[gapGroup(gap)][type - 1];
-      const weight = recency[age];
       if (age <= paceDays) {
-        g.recent++;
-        g.weighted += weight;
+        if (type === 0) fresh.recent++;
+        // A type 0 introduction on the same day must not mask a real grade.
+        if (grade) {
+          graded++;
+          if (grade === 2) correct++;
+          bucket[grade - 1].recent++;
+          bucket[grade - 1].weighted += weight;
+        }
       }
-      const next = days[i + 1];
-      const observed = next && next[0] === id ? next[1] - day : Infinity;
-      // The latest review already has a next due date. Use it as evidence
-      // of spacing, never as an extra card. Ignore overdue and missing dates.
-      if (type && age <= 7 && (observed < Infinity || (booked > 0 && booked >= today)) &&
-          (!settings.previous || day >= settings.since)) {
-        const interval = observed < Infinity ? observed : booked - day;
-        g.decisions++;
-        g.nextWeight += weight;
-        if (Number.isInteger(interval) && interval <= forecastDaysAhead) g.next[interval] += weight;
-      }
-      // Include only complete follow-ups. Weight the day the return would
-      // have happened, including when it did not happen.
+      // Historical fallback counts a card at most once per future day.
+      // The sample includes cards that did not come back.
       for (let lag = Math.max(0, age - sampleDays); lag <= forecastDaysAhead && lag < age; lag++) {
-        const w = recency[age - lag];
         g.samples[lag]++;
-        g.seen[lag] += w;
-        if (observed < lag) g.earlier[lag] += w;
-        if (observed === lag) g.first[lag] += w;
+        g.seen[lag] += recency[age - lag];
       }
       for (let j = i; j < days.length && days[j][0] === id; j++) {
         const lag = days[j][1] - day;
@@ -5633,68 +5644,71 @@ line.match(/(\w+\.vue[?:])/)
         if (settings.previous && day < settings.since) g.old[lag] += w;
       }
     }
+    if (oldest <= 7 || graded < 14) return null;
     const fails = groups.reduce((sum, [fail]) => sum + fail.weighted, 0);
     const passes = groups.reduce((sum, [, ok]) => sum + ok.weighted, 0);
-    const total = groups.reduce((sum, [fail, ok]) => sum + fail.recent + ok.recent, 0);
-    if (oldest <= 7 || total < 14) return null;
     const pass = passes / (passes + fails);
     const n = Math.min(forecastDaysAhead, oldest - 1);
     const cards = series(), reviews = series();
     const spacing = spacingRatio(settings);
-    // Blend small groups towards recent performance. The target is a weak
-    // prior for future passes, never a replacement for measured recall.
-    for (const [k, [failed, passed]] of groups.entries()) {
+    // Measured recall drives grades. The FSRS target changes spacing only.
+    // Shrink small samples toward the measured rate across the selected decks.
+    const profiles = groups.map(([failed, passed], k) => {
       const count = passed.recent + failed.recent;
       const observed = passed.weighted / (failed.weighted + passed.weighted || 1);
-      const measured = (observed * count + 10 * pass) / (count + 10);
-      const rate = settings.target ? 0.8 * measured + 0.2 * settings.target / 100 : measured;
-      const due = scheduled[k];
+      const rate = (observed * count + 10 * pass) / (count + 10);
       const nearest = groups.map((_, i) => i).sort((a, b) => Math.abs(a - k) - Math.abs(b - k));
-      for (const [outcome, weight] of [[0, 1 - rate], [1, rate]]) {
-        const curve = series(), attempts = series();
-        let earlier = 0;
+      const visits = series(), attempts = series(), first = series();
+      for (const [outcome, probability] of [[0, 1 - rate], [1, rate]]) {
         const recent = groups[k][outcome];
-        const blend = 0.65 * recent.decisions / (recent.decisions + 30);
+        // Fourteen comparable decisions give the new schedule half the weight.
+        // With plentiful evidence the old schedule should no longer dominate.
+        const blend = recent.decisions / (recent.decisions + 14);
         for (let lag = 0; lag <= n; lag++) {
           const match = nearest.find(i => groups[i][outcome].seen[lag]);
           const g = groups[match ?? k][outcome];
           const perCard = g.reviews[lag] / (g.cards[lag] || 1) || 1;
           if (!lag) {
-            curve[0] = 1;
-            attempts[0] = perCard;
+            attempts[0] += probability * perCard;
             continue;
           }
-          // Recent first returns plus the historical probability of another
-          // visit given an earlier return. They replace part of the old estimate.
-          const first = recent.next[lag] / (recent.nextWeight || 1);
-          const again = g.earlier[lag] ? Math.max(0, g.cards[lag] - g.first[lag]) / g.earlier[lag] : 0;
-          const history = (1 - blend) / (g.seen[lag] || 1);
+          first[lag] += probability * blend * recent.next[lag] / (recent.nextWeight || 1);
+          const history = probability * (1 - blend) / (g.seen[lag] || 1);
           const shift = outcome ? g.old[lag] * history : 0;
-          const same = g.cards[lag] * history - shift + blend * (first + earlier * again);
-          earlier += first;
-          curve[lag] += same;
+          const same = g.cards[lag] * history - shift;
+          visits[lag] += same;
           attempts[lag] += same * perCard;
           if (shift) {
-            // Move only older successful review predictions. Preserve the
-            // one-day step and spread fractional intervals across adjacent days.
             const adjusted = 1 + (lag - 1) * spacing;
             const lo = Math.floor(adjusted);
             for (const day of [lo, lo + 1]) {
               if (day > n) continue;
               const part = shift * (1 - Math.abs(day - adjusted));
-              curve[day] += part;
+              visits[day] += part;
               attempts[day] += part * perCard;
             }
           }
         }
-        for (let lag = 0; lag <= n; lag++) {
-          // At most one distinct encounter per source card on any given day.
-          const divisor = Math.max(1, curve[lag]);
-          for (let day = lag; day <= n; day++) {
-            const base = due[day - lag] * weight / divisor;
-            cards[day] += base * curve[lag];
-            reviews[day] += base * attempts[lag];
-          }
+      }
+      visits[0] = 1;
+      return {visits, attempts, first};
+    });
+    // Each recent decision sends a card to ONE next date. Only that first
+    // return continues through the model, now with its new gap and pass rate.
+    // The alternative historical curve already includes all subsequent visits.
+    for (let lag = 0; lag <= n; lag++) {
+      for (const [k, {visits, attempts, first}] of profiles.entries()) {
+        for (let step = 1; step <= lag; step++) {
+          const next = profiles[gapGroup(step)];
+          visits[lag] += first[step] * next.visits[lag - step];
+          attempts[lag] += first[step] * next.attempts[lag - step];
+        }
+        const divisor = Math.max(1, visits[lag]);
+        visits[lag] /= divisor;
+        attempts[lag] /= divisor;
+        for (let day = lag; day <= n; day++) {
+          cards[day] += scheduled[k][day - lag] * visits[lag];
+          reviews[day] += scheduled[k][day - lag] * attempts[lag];
         }
       }
     }
@@ -5716,7 +5730,7 @@ line.match(/(\w+\.vue[?:])/)
     }
     const sparseStarts = fresh.samples.slice(1, n + 1).some(v => v < minimumStarts);
     return {
-      settings, pass, usedOlder, sparseStarts, started: fresh.recent / paceDays, started28: starts28 / 28, startedToday,
+      settings, pass, graded, correct, usedOlder, sparseStarts, started: fresh.recent / paceDays, started28: starts28 / 28, startedToday,
       cards: cards.slice(0, n + 1), reviews: reviews.slice(0, n + 1),
       newCards: fresh.cards.map((v, i) => i ? v / (fresh.seen[i] || 1) : 1),
       newReviews: fresh.reviews.map((v, i) => v / (fresh.seen[i] || 1) || (i ? 0 : 1))
@@ -5911,17 +5925,34 @@ line.match(/(\w+\.vue[?:])/)
       box.showModal();
     }
 
+    // Use rounded differences so the parts always add up to the chart point.
+    function breakdown(day) {
+      const total = estimate.value?.cards[day];
+      if (total == null) return [];
+      const existing = Math.round(stats.value.forecast.cards[day]);
+      const parts = [`~${existing - stats.value.counts[day]} returns`];
+      if (total > existing) parts.push(`~${total - existing} from new cards`);
+      return parts;
+    }
     function openSettings() {
-      const saved = stats.value?.forecast?.settings;
+      const model = stats.value?.forecast;
+      const saved = model?.settings;
       if (!saved || dialog) return;
       const box = makeDialog("FSRS forecast", `
+        <p class="MCS__recall"></p>
+        <p class="MCS__projection"></p>
         <p class="MCS__detected"></p>
         <label>Target (%)<input name="targetPct" type="number" inputmode="decimal" min="50" max="99.9" step="0.1"></label>
         <label>Previous target (%)<input name="previous" type="number" inputmode="decimal" min="50" max="99.9" step="0.1" placeholder="Optional"></label>
         <label hidden>Days since switch<input name="days" type="number" inputmode="numeric" min="0" max="42" value="0"></label>
-        <p>Recent reviews count more. Changes here only affect this forecast. Your study settings stay the same.</p>`);
+        <p>After a switch, enter the previous target to adjust older intervals. This only changes the forecast.</p>`);
       const form = box.querySelector("form");
       const {targetPct, previous, days} = form.elements;
+      box.querySelector(".MCS__recall").textContent = model.graded
+        ? `Last 14 complete days · ${model.correct}/${model.graded} correct (${(100 * model.correct / model.graded).toFixed(1)}%). Giving recent days more weight yields ${(model.pass * 100).toFixed(1)}%.`
+        : "";
+      box.querySelector(".MCS__projection").textContent =
+        `In 7 days · ${stats.value.counts[7]} scheduled + ${breakdown(7).join(" + ")}.`;
       box.querySelector(".MCS__detected").textContent = saved.detected
         ? `Migaku reports ${saved.detected}%. Leave Target blank to follow it automatically.`
         : "Enter your Migaku target or leave it blank to use review history alone.";
@@ -5979,6 +6010,7 @@ line.match(/(\w+\.vue[?:])/)
         : model.usedOlder ? "New-card repeats estimated from earlier starts" : "");
       const period = mode.value === "started" ? " · 14d" : mode.value === "started28" ? " · 28d" : "";
       const label = mode.value === "none" ? "No new cards" : `${pace(daily.value)} new/day${period}`;
+      const average = model.graded ? model.correct / model.graded : model.pass;
       return h("div", { class: "MCS__forecast" }, [
         h("div", { class: "MCS__outlook", title: data.labels[day] }, [
           "In 7 days ",
@@ -5986,8 +6018,8 @@ line.match(/(\w+\.vue[?:])/)
           h("span", scheduled)
         ]),
         h("div", { class: "MCS__pace" }, [
-          h("span", { title: "14 complete days, weighted toward recent reviews" },
-            `${Math.round(model.pass * 100)}% pass`),
+          h("span", { title: "Active cards over 14 complete days. Open FSRS for the forecast breakdown." },
+            `${Math.round(average * 100)}% pass · 14d`),
           model.settings && h("button", {
             class: "MCS__target", type: "button", "aria-haspopup": "dialog",
             title: "FSRS target for the forecast", onClick: openSettings
@@ -6015,7 +6047,7 @@ line.match(/(\w+\.vue[?:])/)
       const scheduled = `Scheduled: ${count}`;
       const attempts = estimate.value?.reviews[day];
       return attempts == null || !items.some(i => i.dataset.stack === "forecast")
-        ? scheduled : [scheduled, `~${attempts} reviews incl. retries`];
+        ? scheduled : [scheduled, ...breakdown(day), `~${attempts} reviews incl. retries`];
     }
     function options(config, compact) {
       const { x, y, y1 } = config.scales;

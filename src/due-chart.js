@@ -93,17 +93,34 @@ function useDueForecast(stats, refresh) {
     box.showModal();
   }
 
+  // Use rounded differences so the parts always add up to the chart point.
+  function breakdown(day) {
+    const total = estimate.value?.cards[day];
+    if (total == null) return [];
+    const existing = Math.round(stats.value.forecast.cards[day]);
+    const parts = [`~${existing - stats.value.counts[day]} returns`];
+    if (total > existing) parts.push(`~${total - existing} from new cards`);
+    return parts;
+  }
   function openSettings() {
-    const saved = stats.value?.forecast?.settings;
+    const model = stats.value?.forecast;
+    const saved = model?.settings;
     if (!saved || dialog) return;
     const box = makeDialog("FSRS forecast", `
+      <p class="MCS__recall"></p>
+      <p class="MCS__projection"></p>
       <p class="MCS__detected"></p>
       <label>Target (%)<input name="targetPct" type="number" inputmode="decimal" min="50" max="99.9" step="0.1"></label>
       <label>Previous target (%)<input name="previous" type="number" inputmode="decimal" min="50" max="99.9" step="0.1" placeholder="Optional"></label>
       <label hidden>Days since switch<input name="days" type="number" inputmode="numeric" min="0" max="42" value="0"></label>
-      <p>Recent reviews count more. Changes here only affect this forecast. Your study settings stay the same.</p>`);
+      <p>After a switch, enter the previous target to adjust older intervals. This only changes the forecast.</p>`);
     const form = box.querySelector("form");
     const {targetPct, previous, days} = form.elements;
+    box.querySelector(".MCS__recall").textContent = model.graded
+      ? `Last 14 complete days · ${model.correct}/${model.graded} correct (${(100 * model.correct / model.graded).toFixed(1)}%). Giving recent days more weight yields ${(model.pass * 100).toFixed(1)}%.`
+      : "";
+    box.querySelector(".MCS__projection").textContent =
+      `In 7 days · ${stats.value.counts[7]} scheduled + ${breakdown(7).join(" + ")}.`;
     box.querySelector(".MCS__detected").textContent = saved.detected
       ? `Migaku reports ${saved.detected}%. Leave Target blank to follow it automatically.`
       : "Enter your Migaku target or leave it blank to use review history alone.";
@@ -161,6 +178,7 @@ function useDueForecast(stats, refresh) {
       : model.usedOlder ? "New-card repeats estimated from earlier starts" : "");
     const period = mode.value === "started" ? " · 14d" : mode.value === "started28" ? " · 28d" : "";
     const label = mode.value === "none" ? "No new cards" : `${pace(daily.value)} new/day${period}`;
+    const average = model.graded ? model.correct / model.graded : model.pass;
     return h("div", { class: "MCS__forecast" }, [
       h("div", { class: "MCS__outlook", title: data.labels[day] }, [
         "In 7 days ",
@@ -168,8 +186,8 @@ function useDueForecast(stats, refresh) {
         h("span", scheduled)
       ]),
       h("div", { class: "MCS__pace" }, [
-        h("span", { title: "14 complete days, weighted toward recent reviews" },
-          `${Math.round(model.pass * 100)}% pass`),
+        h("span", { title: "Active cards over 14 complete days. Open FSRS for the forecast breakdown." },
+          `${Math.round(average * 100)}% pass · 14d`),
         model.settings && h("button", {
           class: "MCS__target", type: "button", "aria-haspopup": "dialog",
           title: "FSRS target for the forecast", onClick: openSettings
@@ -197,7 +215,7 @@ function useDueForecast(stats, refresh) {
     const scheduled = `Scheduled: ${count}`;
     const attempts = estimate.value?.reviews[day];
     return attempts == null || !items.some(i => i.dataset.stack === "forecast")
-      ? scheduled : [scheduled, `~${attempts} reviews incl. retries`];
+      ? scheduled : [scheduled, ...breakdown(day), `~${attempts} reviews incl. retries`];
   }
   function options(config, compact) {
     const { x, y, y1 } = config.scales;

@@ -60,7 +60,7 @@ Open **Statistics → Review accuracy** for the selected decks. **Daily** shows 
 
 ### How many cards will I see next week?
 
-In **Statistics → Cards Due**, **In 7 days** estimates distinct cards on that specific day. The bars and cumulative total show the current schedule. The purple line estimates daily cards for up to 14 days. Tap or hover over a day to see the estimated number of reviews including same-day retries.
+In **Statistics → Cards Due**, **In 7 days** estimates distinct cards on that specific day. The bars and cumulative total show the current schedule. The purple line estimates daily cards for up to 14 days. Tap or hover over a forecast point to see scheduled cards, estimated returns, any extra load from new cards and the estimated number of reviews including same-day retries.
 
 Tap the **new/day** or **No new cards** button beside FSRS. Your choice is saved on this device and only affects the forecast.
 
@@ -74,9 +74,11 @@ Tap **Set FSRS** or the **FSRS %** button to check the retention target. A blank
 
 If you recently changed retention, enter **Previous target** and **Days since switch** once. For example, after switching from 85% to 80% two days ago, use 80, 85 and 2. When the script detects a change on its own, it starts counting from the first day it observes the change. You can correct the date by changing the number of days.
 
-The selected decks and language determine the sample. The displayed pass rate uses returning cards over the last 14 complete study days. A failure at any point in a day counts as a failed card that day. Both pass rate and return patterns weight recent results more heavily. Yesterday gets four times the baseline weight, day four gets 2.5 times and day seven gets 1.75 times.
+**Pass · 14d** shows the percentage correct over the last 14 complete study days for active cards in the selected decks and language. Each graded card counts once per day. A miss still counts after a successful retry. An introduction by itself has no grade. Study Statistics may use a different date range or include inactive cards.
 
-The estimate combines up to 28 complete days of return patterns with the next dates assigned after recent reviews. Within each interval group, measured performance contributes 80% of the predicted pass probability and the target contributes 20% if available. The displayed pass rate stays independent of the target.
+Open the **FSRS** button to see the counts, the weighted pass rate and the breakdown for day seven. The forecast estimates pass rates separately for short and long review gaps. Small groups borrow evidence from the overall rate. Recent grades count more, with yesterday at four times the baseline weight. The FSRS target affects spacing after a change and never contributes to the measured pass rate.
+
+The model uses next dates assigned today and over the previous week, including those beyond the chart. After a known switch it uses only decisions since the change for this step. Each possible next visit uses its new interval to estimate later visits. Where few dates are available, the model relies more on up to 28 days of observed return patterns. Today's unfinished grades stay out of both pass rates.
 
 When the previous target is known, the forecast approximates the change in repeat spacing after older successful reviews using the [FSRS-5 interval formula](https://github.com/open-spaced-repetition/awesome-fsrs/wiki/The-Algorithm). It limits the multiplier to 0.65–1.75 and preserves one-day steps. The adjustment fades as older examples leave the sample. All currently scheduled cards keep their assigned dates. The purple line is an estimate, especially after a switch.
 

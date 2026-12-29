@@ -157,6 +157,25 @@ for (let i=0; i<20; i++) {
   weighted.push([i,today-14,1,1],[i+20,today-1,2,1],[i+40,today,1,1]);
 }
 assert.ok(forecast(weighted).pass > 0.7 && forecast(weighted).pass < 0.8);
+assert.equal(forecast(weighted).correct, 20);
+assert.equal(forecast(weighted).graded, 40);
+
+// A goal is not an observed success rate. With no change of schedule,
+// neither 80% nor 95% should manufacture failures or successful answers.
+const actual = history(20);
+const compare = target => fitForecast(actual, today, [zeros(),zeros(),zeros(),zeros(),due], null, {target});
+assert.deepEqual(compare(80).cards, compare(95).cards);
+const oldDates = compare(80);
+// Today's grades stay out of the average. Their actual next dates are useful,
+// including bookings beyond the horizon which displace old seven-day returns.
+for (const row of actual) if (row[1] === today) row[4] = today + 25;
+const longDates = compare(80);
+assert.equal(longDates.pass, oldDates.pass);
+assert.equal(longDates.graded, oldDates.graded);
+assert.ok(longDates.cards[7] < oldDates.cards[7]);
+assert.ok(longDates.cards[7] >= due[7]);
+for (const row of actual) if (row[1] === today) row[4] = today + 4;
+assert.ok(compare(80).cards[4] > longDates.cards[4]);
 
 // Older successes came back after seven days. The recent booking is
 // informative even if there is not a single complete week on the new target.
@@ -223,6 +242,14 @@ assert.equal(projectDue(both.forecast, 0).cards[7], 28);
 assert.equal(projectDue(both.forecast, both.forecast.started).cards[7], 32);
 assert.equal(projectDue(both.forecast, both.forecast.started28).cards[7], 30);
 assert.equal((await fetchDueStats('ja', '99')).forecast, null);
+// An introduction followed by real grades counts as one start and one
+// graded card-day. A retry cannot turn a missed card into two successes.
+db.run('INSERT INTO review VALUES(100,?,0,0),(100,?,2,0)', [today-7, today-7]);
+const mixedGrades = (await fetchDueStats('ja', 'all')).forecast;
+assert.equal(mixedGrades.correct, 14);
+assert.equal(mixedGrades.graded, 28);
+assert.equal(mixedGrades.started, 29/14);
+db.run('DELETE FROM review WHERE cardId=100 AND day=? AND type=0', [today-7]);
 // With the same distribution, clear today's backlog before estimating returns.
 db.run('UPDATE card SET balancedDue=? WHERE deckId=1 AND interval > 0', [today-2]);
 const late = await fetchDueStats('ja', '1');
@@ -300,4 +327,47 @@ try {
 
 
 db.close();
+
+// Hold out the next fortnight. Each synthetic card has a difficulty and
+// a stochastic next interval. Five days before the cutoff, successful
+// intervals lengthen by 45%. No starts, no backlog, no future grades in fit.
+// This is a controlled change in spacing, not an implementation of FSRS.
+function holdout(seed) {
+  const random = () => (seed = (1664525 * seed + 1013904223) >>> 0) / 4294967296;
+  const days = [], observed = zeros(), scheduled = Array.from({length:5}, zeros);
+  const since = today - 5;
+  for (let id=0; id<6000; id++) {
+    let interval = 1 + Math.floor(random() * 43);
+    let day = today - 100 + Math.floor(random() * interval);
+    const hard = random() < 0.16, first = days.length;
+    while (day <= today + 14) {
+      const ok = random() < (hard ? 0.62 : 0.87) - (interval >= 20 ? 0.025 : 0);
+      if (day > today) observed[day-today]++;
+      else if (day >= today-61) days.push([id,day,ok ? 2 : 1,ok ? 1 : 2]);
+      const spacing = ok ? (interval * (hard ? 1.27 : 1.75) + 1) * (day >= since ? 1.45 : 1)
+        : Math.max(1, interval * (hard ? 0.1 : 0.22));
+      interval = Math.max(1, Math.min(150, Math.round(spacing * (0.8 + random()*0.4))));
+      if (day <= today && day + interval > today) {
+        const offset = day + interval - today;
+        const group = [1,3,7,19,Infinity].findIndex(limit => interval <= limit);
+        if (offset <= 14) scheduled[group][offset]++;
+        for (let j=first; j<days.length; j++) days[j][4] = day + interval;
+      }
+      day += interval;
+    }
+  }
+  const forecast = fitForecast(days,today,scheduled,null,{target:80,previous:85,since});
+  const prediction = projectDue(forecast,0);
+  return observed.slice(1).map((count,i) => {
+    const booked = scheduled.reduce((sum,bucket) => sum + bucket[i+1],0);
+    assert.ok(prediction.cards[i+1] >= booked);
+    assert.ok(prediction.reviews[i+1] >= prediction.cards[i+1]);
+    return prediction.cards[i+1] - count;
+  });
+}
+const errors = Array.from({length:30}, (_,i) => holdout(i+1)).flat();
+const mean = values => values.reduce((a,b) => a+b,0) / values.length;
+const mae = mean(errors.map(Math.abs)), bias = mean(errors);
+console.log('Synthetic 14-day holdout, 30 decks of 6,000 cards. MAE',mae.toFixed(1),'bias',bias.toFixed(1));
+assert.ok(mae < 10 && Math.abs(bias) < 5);
 console.log('Cards Due forecasts passed for custom, Academy, mixed and empty decks.');
