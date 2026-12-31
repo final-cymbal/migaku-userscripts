@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Mobile
 // @namespace    local.migaku.mobile
-// @version      2.0.2
+// @version      2.0.3
 // @description  Keep Migaku in its dark palette independently of the phone’s appearance.
 // @license      GPL-3.0
 // @match        https://study.migaku.com/*

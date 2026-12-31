@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Card Badge
 // @namespace    local.migaku.card-badge
-// @version      1.10.0
+// @version      1.10.1
 // @description  See review history, find leeches and prioritize tracked words for mining in Collection.
 // @icon         https://study.migaku.com/favicon.ico
 // @license      GPL-3.0
@@ -46,32 +46,7 @@
     return Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(2020, 0, 1)) / 86400000);
   }
 
-  // Read only the first saved SRS database, just as Migaku Custom Stats does.
-  // Never create a database on a device which has not synced yet.
-  function readSnapshot(session) {
-    return new Promise((resolve, reject) => {
-      const open = indexedDB.open('srs');
-      open.onupgradeneeded = () => open.transaction.abort();
-      open.onblocked = open.onerror = () => reject(new Error('sync'));
-      open.onsuccess = () => {
-        const db = open.result;
-        if (session !== active) { db.close(); reject(new Error('cancelled')); return; }
-        try {
-          const tx = db.transaction('data', 'readonly');
-          session.cancel = () => { try { tx.abort(); } catch { /* Already complete. */ } };
-          const q = tx.objectStore('data').getAll(undefined, 1);
-          tx.onabort = () => reject(new Error('sync'));
-          tx.oncomplete = () => {
-            const data = q.result[0]?.data;
-            if (data instanceof Uint8Array && data.byteLength) resolve(data);
-            else if (data instanceof ArrayBuffer && data.byteLength) resolve(new Uint8Array(data));
-            else reject(new Error('sync'));
-          };
-        } catch { reject(new Error('sync')); }
-        finally { db.close(); }
-      };
-    });
-  }
+  // @include tools/snapshot.js
 
   // Only Collection requests a text index. The worker exits after each snapshot.
   function workerMain() {
@@ -243,7 +218,8 @@
     const binary = atob(pack.data);
     const bytes = new Uint8Array(binary.length);
     for (let i=0; i<binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    const decoded = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    // WebKit can fail to read even a local Blob while the network is down.
+    const decoded = new Response(bytes).body.pipeThrough(new DecompressionStream('gzip'));
     const lib = await new Response(decoded).arrayBuffer();
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',lib));
     if (Array.from(digest, b => b.toString(16).padStart(2, '0')).join('') !==
@@ -259,15 +235,35 @@
       if (session !== active) return;
       const {lib,wasmBinary} = await embeddedSql();
       if (session !== active) return;
-      const code = new Blob([lib, '\n;(', workerMain.toString(), ')();'], {type: 'text/javascript'});
-      url = URL.createObjectURL(code);
+      const code = new TextDecoder().decode(lib)+'\n;('+workerMain.toString()+')();self.postMessage("ready");';
       const {rows,tracked,fresh,localTitles} = await new Promise((resolve, reject) => {
-        const worker = session.worker = new Worker(url);
         session.cancel = () => reject(new Error('cancelled'));
         timer = setTimeout(() => reject(new Error('timeout')), 45000);
-        worker.onerror = () => reject(new Error('worker'));
-        worker.onmessage = e => e.data.error ? reject(new Error(e.data.error)) : resolve(e.data);
-        worker.postMessage({bytes,wasmBinary,collection:!!session.collection,lang:session.lang}, [bytes.buffer,wasmBinary]);
+        // Only the bundled worker code goes in a URL. Wait until it starts
+        // before transferring the snapshot, so a failed launch loses no data.
+        function launch(inline, retry) {
+          let worker, ready = false;
+          function failed() {
+            worker?.terminate();
+            if (retry && !ready && session === active) launch(!inline,false);
+            else reject(new Error('worker'));
+          }
+          try {
+            const src = inline ? 'data:text/javascript;charset=utf-8,'+encodeURIComponent(code) :
+              (url = URL.createObjectURL(new Blob([code], {type:'text/javascript'})));
+            worker = session.worker = new Worker(src);
+          } catch { failed(); return; }
+          worker.onerror = failed;
+          worker.onmessage = ({data}) => {
+            if (data === 'ready') {
+              if (session !== active || ready) return;
+              ready = true;
+              worker.postMessage({bytes,wasmBinary,collection:!!session.collection,lang:session.lang}, [bytes.buffer,wasmBinary]);
+            } else if (data.error) reject(new Error(data.error));
+            else resolve(data);
+          };
+        }
+        launch(navigator.onLine === false,true);
       });
       if (session !== active) return;
       if (tracked) {
@@ -459,33 +455,7 @@
   // Optional title enrichment uses the same already-loaded module as Collection.
   // Never send card contents to a remote service. SQL-only results stay usable
   // if the site changes its search interface or disallows page scripts.
-  // Run only inside the active app. Safari may have dropped the initial
-  // resource timing entries by the time a user opens a long study session.
-  async function studyModule() {
-    if (location.origin !== 'https://study.migaku.com') return;
-    const valid = /^https:\/\/study\.migaku\.com\/assets\/ApiWeb-[\w-]+\.js$/;
-    const links = Array.from(document.querySelectorAll('link[rel="modulepreload"]'), el => el.href);
-    const url = [...(performance.getEntriesByType?.('resource') || []).map(e => e.name),...links]
-      .reverse().find(x => valid.test(x));
-    if (url) return url;
-    // Use the import table of this page's own hashed build, never a hard-coded release.
-    const main = Array.from(document.scripts, s => s.src).find(x =>
-      /^https:\/\/study\.migaku\.com\/assets\/index-[\w-]+\.js$/.test(x));
-    if (!main) return;
-    const response = await fetch(main,{cache:'force-cache',mode:'same-origin',redirect:'error'});
-    if (!response.ok || !response.body) return;
-    const reader = response.body.getReader(), decoder = new TextDecoder();
-    let prefix = '';
-    try {
-      while (prefix.length < 16384) {
-        const {value,done} = await reader.read();
-        if (done) break;
-        prefix += decoder.decode(value.subarray(0,16384),{stream:true});
-        const asset = prefix.match(/['"](?:\.\/|\/?assets\/)(ApiWeb-[\w-]+\.js)['"]/);
-        if (asset) return new URL(asset[1],main).href;
-      }
-    } finally { reader.cancel().catch(() => {}); }
-  }
+  // @include tools/study-module.js
   function studyScript(action) {
     return '(()=>{' + studyModule.toString() + ';(' + action.toString() + ')(document.currentScript)})()';
   }
@@ -1958,6 +1928,14 @@
   }).observe(document.body, {subtree:true, childList:true, attributes:true, attributeFilter:['class']});
   window.addEventListener('pagehide', reset);
   window.addEventListener('pageshow', schedule);
+  window.addEventListener('online', () => {
+    // Retry a failed read once. Never reset a working session, an open
+    // Collection search or a pending change to the user's tracked words.
+    if (!active?.collection && ['sync','timeout'].includes(active?.error)) {
+      reset();
+      schedule();
+    }
+  });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(); });
 
   window.addEventListener('resize', () => { dismiss(); schedule(); });

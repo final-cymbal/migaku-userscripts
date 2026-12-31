@@ -13,7 +13,9 @@ output.mkdir(exist_ok=True)
 # Inline local helpers so each script works on its own.
 def source(label):
     code = (root / 'src' / (label + '.js')).read_text(encoding='utf-8')
-    for path, needed in [('tools/tracking.js', label != 'Migaku-Mobile'),
+    for path, needed in [('tools/study-module.js', label != 'Migaku-Mobile'),
+                         ('tools/tracking.js', label != 'Migaku-Mobile'),
+                         ('tools/snapshot.js', label == 'Migaku-Card-Badge'),
                          ('src/verbs.js', label == 'MigakuPopupExtended'),
                          ('src/mining.js', label == 'Migaku-Card-Badge')]:
         marker = '  // @include ' + path
@@ -27,6 +29,10 @@ def source(label):
                 helper = helper.replace('/* verb lexicon */', json.dumps(table, ensure_ascii=False))
                 helper += '\n/* UniDic 2.1.2 verb data via unidic-lite 1.0.8\n' + unidic_license + '\n*/'
             code = code.replace(marker, textwrap.indent(helper, '  '))
+    if label == 'MigakuPopupExtended':
+        assert code.count('/* kanji table */') == 1
+        code = code.replace('/* kanji table */', json.dumps(dictionary, ensure_ascii=False))
+        code = code.replace('  // @kanji-notice', '  /* ' + kanji_notice + ' */')
     return code
 
 
@@ -56,9 +62,8 @@ def replace_icon(js):
 stats=txt('stats.js')
 head,body=stats.split('// ==/UserScript==',1)
 header=replace_icon(re.sub(r'^// @(require|grant|connect)\s+.*\n','',head,flags=re.M))+'// @grant        none\n// ==/UserScript==\n'
-header = re.sub(r'(?m)^// @version +.*$', '// @version      0.8.0', header)
-# Include the results of only the three level queries, in the same order used
-# by the original script. No meanings, stories or study data are embedded.
+header = re.sub(r'(?m)^// @version +.*$', '// @version      0.8.1', header)
+# Stats embeds just the three level queries, in their original order.
 db=sqlite3.connect('file:'+str(cache/'kanji.db')+'?mode=ro',uri=True)
 levels={}
 for k,id in [('JOYO',1),('JLPT',2),('KANKEN',3)]:
@@ -67,6 +72,26 @@ for k,id in [('JOYO',1),('JLPT',2),('KANKEN',3)]:
  assert rows and all(len(r)==2 and len(r[0])==1 and isinstance(r[1],(int,float)) for r in rows)
  print(k,len(rows))
  levels[id]=rows
+# Separate offline dictionary for PopupExtended and the local player. Only
+# public dictionary fields, with the same five-meaning limit as the popup.
+kanji_notice = """KANJIDIC2 readings and English meanings © Electronic Dictionary Research and Development Group.
+https://www.edrdg.org/wiki/KANJIDIC_Project.html · https://www.edrdg.org/edrdg/licence.html
+Selected and reformatted via Migaku Kanji Addon https://github.com/migaku-official/Migaku-Kanji-Addon
+Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/"""
+entries = []
+for ch, on, kun, meanings, strokes, grade, jlpt in db.execute("""
+    SELECT character, onyomi, kunyomi, meanings, stroke_count, grade, jlpt
+    FROM characters WHERE grade IS NOT NULL OR jlpt IS NOT NULL OR frequency_rank BETWEEN 1 AND 2500
+    ORDER BY character"""):
+    on, kun, meanings = map(json.loads, (on, kun, meanings))
+    if not meanings or not (on or kun):
+        continue
+    values = [ch, '|'.join(on), '|'.join(kun), '|'.join(meanings[:5]),
+              str(strokes), str(grade or ''), str(jlpt or '')]
+    assert len(ch) == 1 and not re.search(r'[\r\n\t]', ''.join(values))
+    entries.append('\t'.join(values))
+dictionary = '\n' + '\n'.join(entries) + '\n'
+print('Offline kanji', len(entries))
 db.close()
 kanji=json.dumps(levels,ensure_ascii=False,separators=(',',':')).encode()
 wasm=(cache/'sql.wasm').read_bytes()
@@ -113,7 +138,7 @@ body=body[:i]+'''  refreshStats = scheduleReconcile;
     try {
       const day = getChartDayNumber(getStudyDate());
       const db = await loadDatabase();
-      return readAccuracy(db, lang, APP_SETTINGS.DEFAULT_DECK_ID, day, day).total;
+      if (db) return readAccuracy(db, lang, APP_SETTINGS.DEFAULT_DECK_ID, day, day).total;
     } finally {
       if (!mounted && !onStatsRoute()) clearDatabaseCache();
     }
@@ -121,7 +146,16 @@ body=body[:i]+'''  refreshStats = scheduleReconcile;
   scheduleReconcile();
 '''+body[j:]
 assert 'STATS_ROUTE: "/statistic"' in body and body.count('objectStore.getAll()')==1
-body=body.replace('objectStore.getAll()', 'objectStore.getAll(undefined, 1)')
+# Use the same read-only SRS reader as Card Badge, including cancellation
+# of stalled opens. Keep the upstream decompression and SQL lifetime.
+i = body.index('  function initDB()')
+j = body.index('  function decompressData(', i)
+body = body[:i] + textwrap.indent((tools / 'snapshot.js').read_text(encoding='utf-8'), '  ') + body[j:]
+i = body.index('      idb = await initDB();')
+j = body.index('      const decompressedData =', i)
+body = body[:i] + '      const data = await readSnapshot();\n' + body[j:]
+body = body.replace('    let idb = null;\n', '').replace('      idb?.close();\n', '')
+assert 'idb.' not in body and 'initDB(' not in body
 body=body.replace('function scheduleReconcile() {\n    if (queued) return;',
     'function scheduleReconcile() {\n    if (queued || (!mounted && !onStatsRoute())) return;')
 # Preserve the pinned chart's scheduled bars, cumulative line and deck picker.
@@ -167,8 +201,7 @@ assert body.count(app_marker) == body.count(grid_marker) == 1
 body = body.replace(app_marker, textwrap.indent((root/'src/review-accuracy.js').read_text(encoding='utf-8'), '  ') + app_marker)
 body = body.replace(grid_marker, '          !moveMode.value && vue.h(ReviewAccuracy),\n' + grid_marker)
 # Reuse the same-origin API module discovery without requiring PopupExtended.
-popup = (root/'src/MigakuPopupExtended.js').read_text(encoding='utf-8')
-summary = popup[popup.index('  async function studyModule()'):popup.index('  function studyScript(action)')]
+summary = (tools / 'study-module.js').read_text(encoding='utf-8')
 summary += (root/'src/review-summary.js').read_text(encoding='utf-8')
 # Use local CommonJS exports to prevent conflicts with the site's globals.
 def modulewrap(var, source):
@@ -194,7 +227,7 @@ src=header+'''
 // Original Migaku Custom Stats 0.3.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Original script: https://greasyfork.org/scripts/532595
 // Upstream source: https://github.com/SebastianGuadalupe/MigakuStats
-// Modified by final-cymbal on 2026-12-29 for offline dependencies, shared updates, compact layout, deck filters, forecasts and review accuracy.
+// Modified by final-cymbal on 2026-12-31 for offline dependencies, shared updates, compact layout, deck filters, forecasts and review accuracy.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
 // Source and build instructions: https://github.com/final-cymbal/migaku-userscripts
@@ -282,13 +315,13 @@ Vue 3.5.44, Pinia 3.0.3, Chart.js 4.5.1 (global assignment removed),
 Character and rank pairs come from the Migaku Kanji Addon (GPLv3).
 https://github.com/migaku-official/Migaku-Kanji-Addon
 
-Original scripts by sguadalupe, modified by final-cymbal on 2026-12-23
+Original scripts by sguadalupe, modified by final-cymbal on 2026-12-31
 https://github.com/SebastianGuadalupe/MigakuPopupExtended
 https://github.com/SebastianGuadalupe/MigakuStats
 Source, build scripts and pinned library inputs
 https://github.com/final-cymbal/migaku-userscripts
 
-""" + lic + '\n\nPopupExtended verb data from UniDic 2.1.2 via unidic-lite 1.0.8\n' + unidic_license + '\n').encode('utf-8')
+""" + kanji_notice + '\n\n' + lic + '\n\nPopupExtended verb data from UniDic 2.1.2 via unidic-lite 1.0.8\n' + unidic_license + '\n').encode('utf-8')
 (root / 'THIRD-PARTY-NOTICES.txt').write_bytes(third_party)
 
 with zipfile.ZipFile(root/'Migaku-iPhone-Update.zip','w') as archive:

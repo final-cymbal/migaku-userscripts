@@ -211,7 +211,7 @@ function verbForms() {
 
 // Preserve token offsets in the original line. Never combine separate fields,
 // hidden answers, furigana or the headword and its example sentence.
-function visibleVerbLines(root) {
+function visibleVerbLines(root, includeKanji = false) {
   const lines=[];
   let line;
   function walk(node,owner) {
@@ -246,7 +246,7 @@ function visibleVerbLines(root) {
     if (block) line=null;
   }
   walk(root);
-  return lines.slice(0,24).filter(l=>l.text.length<=500 && /[ぁ-ゖ]/.test(l.text)).map(line=>{
+  return lines.slice(0,24).filter(l=>l.text.length<=500 && (includeKanji || /[ぁ-ゖ]/.test(l.text))).map(line=>{
     // Plain-text cards can also contain Migaku's inline kanji[reading].
     const ruby=/(?<=\p{Unified_Ideograph})\[[ぁ-ゖァ-ヺー]+\]/gu;
     if (line.text.includes('[')) {
@@ -563,7 +563,7 @@ function verbPicker({dialog,body,status,choices,button,lines,table,selected,vali
   async function parse(texts) {
     cancel();
     const controller=pending=new AbortController();
-    const result=await wordRequest(parseVerbLines,{texts},controller.signal);
+    const result=await wordRequest(parseVerbLines,{texts},controller.signal,navigator.onLine === false ? 450 : 1800);
     if (!valid() || pending!==controller || controller.signal.aborted) return;
     pending=null;
     return result.lines || [];

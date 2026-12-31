@@ -44,6 +44,16 @@ These scripts run on the Migaku website. The native iOS app does not load browse
 
 If an early ZIP install has updates disabled or no update URL, use the ZIP above once. If `raw.githubusercontent.com` is blocked on your network, the ZIP also works for manual updates.
 
+### Studying with a weak connection
+
+**Before going offline**, open Study in one tab, finish syncing on this device and load your review session. For Japanese, run **Refresh Academy** once and check **Kanji Academy status** in Tampermonkey. Keep the tab open. A reload or a tab discarded by Safari can require a connection.
+
+- **Card Badge** and **Custom Stats** read Migaku’s saved database on this device. The badge, Card stats, daily accuracy and forecasts can work while offline. The summary uses **Saved today** when live counts are unavailable and retries on reconnect.
+- **PopupExtended** can check verbs on visible cards and includes readings and English meanings for 3,094 kanji. Saved Academy stories and dictionary results take priority. A **Saved** Academy note is read-only until Migaku can verify the card. A manual Academy refresh can add locally available cards to the index.
+- **Mobile** keeps the dark palette active across connection changes.
+
+The scripts depend on Migaku loading the relevant screen. Signing in, sync, AI, external links and uncached content can still require internet. Tracking requires a working Migaku word list. **Sync pending** confirms a local change only. After reconnecting, let Migaku finish syncing before switching devices. The scripts never queue or replay edits.
+
 ### Choose decks in Statistics
 
 Open **Decks** and uncheck decks you want to leave out, or tap **Only** beside one deck and tick any others to include. **Apply** updates the charts together. The list scrolls between the fixed controls. Use search on long lists, **Select all** to reset, or **Cancel** to discard changes.
@@ -111,7 +121,7 @@ Open **漢 Kanji** and select a word for a separate breakdown of every distinct 
 
 **Kanji** and **Track** reuse the words parsed for the current side of the card. **Track** checks Migaku's word list each time you open it. Green checkmarks show which words and readings are already tracked. **Individual kanji** lists characters Migaku also recognizes on their own. Tracking a compound leaves the individual kanji alone.
 
-The picker can highlight a single untracked target when it is the only word. With several words, you choose which one gave you trouble. You can still choose any other word or kanji. Check the reading and press **Track** with its name to save. The script asks Migaku to sync and reads the tracking flag back before adding a checkmark. If sync is pending, the checkmark confirms the local save only. Reopen **Track** after syncing to recheck the list. Tracking leaves grades, known status and the card itself unchanged.
+The picker can highlight a single untracked target when it is the only word. With several words, you choose which one gave you trouble. You can still choose any other word or kanji. Check the reading and press **Track** with its name to save. The script asks Migaku to sync when online and always reads the tracking flag back before adding a checkmark. If sync is pending, the checkmark confirms the local save only. Reopen **Track** after syncing to recheck the list. Tracking leaves grades, known status and the card itself unchanged.
 
 **To untrack**, tap one or more **✓ Tracked** entries in Study, card details or Card stats. Tap a marked entry again to keep it. **Done (2)** stops tracking two entries across Migaku, including other cards with the same word and reading. Dismissing the picker without pressing **Done** discards pending removals.
 
@@ -121,7 +131,7 @@ Chrome does not allow Tampermonkey on another extension’s page. For AI alone, 
 
 For both shortcuts, open the player’s DevTools and go to **Sources → Snippets**. Create a snippet named **m**, copy [Migaku-Player-Shortcuts.txt](Migaku-Player-Shortcuts.txt) into it and save. Use **Ctrl+Enter** to run. For subsequent sessions use **F12**, focus DevTools, press **Ctrl+O**, type **!m** and press **Enter**. Keep the player tab open between videos. Run once per page load. Update the saved snippet manually when the file changes.
 
-The snippet uses the existing AI tab. When you select Kanji it requests individual characters from KanjiAPI. Each kanji has its own Academy link. The snippet has no access to the private userscript cache. PopupExtended resolves the character in Study. Replace the saved snippet manually after updates. The snippet never calls video controls. A console timeout for `mgk--ShowVideoUi` comes from Migaku’s video interface. If the controls work, no action is needed. If playback is affected, reload and test before starting the snippet.
+The snippet uses the existing AI tab. The snippet includes the same offline kanji dictionary. Only missing characters need KanjiAPI. Each kanji has its own Academy link. The snippet has no access to the private userscript cache. PopupExtended resolves the character in Study. Replace the saved snippet manually after updates. The snippet never calls video controls. A console timeout for `mgk--ShowVideoUi` comes from Migaku’s video interface. If the controls work, no action is needed. If playback is affected, reload and test before starting the snippet.
 
 ## Card Badge
 
@@ -212,7 +222,7 @@ The checker builds its index locally when first opened, reusing the Card Stats s
 
 Open [Migaku Study](https://study.migaku.com/) in Japanese and let your enrolled Kanji Academy course finish syncing. On the first visit, the script tries to index unlocked kanji in the background. It refreshes after a day when Study is open. In Tampermonkey on the Study page, use **Kanji Academy status** to check the saved count or **Refresh Kanji Academy** to retry.
 
-Open a Migaku dictionary popup and choose **漢**. Two shortcuts below the entry heading open the same kanji and AI sentence breakdown as the original row. The original buttons stay in their usual order. The AI shortcut is disabled when Migaku has no sentence breakdown for that entry. This works on supported web pages, including streaming sites where Migaku’s dictionary and Tampermonkey both run. Chrome’s built-in extension pages are outside Tampermonkey’s reach. Each distinct character gets its own source label. Available Academy stories take priority over cached dictionary results. Missing stories, unavailable courses and unknown kanji fall back to [KanjiAPI](https://kanjiapi.dev/). Click a character to open Jisho.
+Open a Migaku dictionary popup and choose **漢**. Two shortcuts below the entry heading open the same kanji and AI sentence breakdown as the original row. The original buttons stay in their usual order. The AI shortcut is disabled when Migaku has no sentence breakdown for that entry. This works on supported web pages, including streaming sites where Migaku’s dictionary and Tampermonkey both run. Chrome’s built-in extension pages are outside Tampermonkey’s reach. Each distinct character gets its own source label. Available Academy stories take priority over cached dictionary results. After the saved results, the script checks its built-in dictionary. It requests missing characters from [KanjiAPI](https://kanjiapi.dev/) when online. Slow requests leave the other rows visible. Click a character to open Jisho.
 
 The popup script runs on HTTP and HTTPS pages because Migaku dictionaries can appear on other websites. Course access runs only on study.migaku.com. A local Tampermonkey cache holds the Academy card IDs, plain-text stories, components, personal mnemonics and Academy notes for use across tabs. Word-card notes stay on Study. Clear this cache from the Study tab's Tampermonkey menu before switching accounts on a shared browser. A website may be able to read text displayed in its own popup. Only missing characters are sent to KanjiAPI. The public repository contains no course materials or user data.
 
@@ -246,14 +256,17 @@ python3 tests/snapshot.py
 node tests/forecast.mjs
 node tests/accuracy.mjs
 node tests/mining.mjs
+node tests/offline.mjs
 node tests/tracking.mjs
 node tests/verbs.mjs
 for script in *.user.js; do node --check "$script" || exit 1; done
 ```
 
+For the optional browser tests, run `node tests/offline-browser.cjs` with Playwright, Chromium and WebKit installed. They use simulated custom and Academy decks and switch the browser offline after loading a mock Study page.
+
 The build verifies [pinned inputs](tools/inputs.json) by SHA-256, bundles dependencies and licenses, and writes the root files, legacy `ios/` copies and ZIP together. Commit them in the same change. The optional player snippet is generated separately. Review upstream changes before updating dependency pins. No accounts or study data are needed to build or run the tests.
 
-Migaku's interface and internal data structures can change. Test both a new card and a repeated card, a mixed-source word, the normal dictionary tabs and a second-tab lookup after updates. The Academy and word preview features depend on the web app's loaded course and search modules. If a browser blocks these integrations, the normal KanjiAPI fallback can still work.
+Migaku's interface and internal data structures can change. Test both a new card and a repeated card, a mixed-source word, the normal dictionary tabs and a second-tab lookup after updates. The Academy and word preview features depend on the web app's loaded course and search modules. If a browser blocks these integrations, the built-in kanji dictionary remains available on visible text.
 
 ## Credits and license
 
@@ -261,6 +274,7 @@ Thank you to [SebastianGuadalupe (sguadalupe)](https://github.com/SebastianGuada
 
 - [MigakuPopupExtended](https://github.com/SebastianGuadalupe/MigakuPopupExtended) started from the author's GPLv3 userscript version 0.1.0. This fork adds the Academy reader and note editor, review shortcuts, tracking and word previews. The optional [local player snippet](Migaku-Player-Shortcuts.txt) adapts the popup code for the Chrome player.
 - [Migaku Custom Stats](https://github.com/SebastianGuadalupe/MigakuStats) is the original author's work. This fork adapts [the original release 0.3.0](https://greasyfork.org/scripts/532595) to bundle dependencies, use local rank filters, forecast review loads and check for updates here.
+- PopupExtended and the local player include selected, reformatted [KANJIDIC2](https://www.edrdg.org/wiki/KANJIDIC_Project.html) data via the Migaku Kanji Addon. Dictionary data © [Electronic Dictionary Research and Development Group](https://www.edrdg.org/edrdg/licence.html), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 - The stats filters use only characters and numeric ranks from the [Migaku Kanji Addon](https://github.com/migaku-official/Migaku-Kanji-Addon). No private study records, personal notes or course stories are distributed.
 
 The userscripts and player snippet are distributed under the [GNU General Public License, version 3](LICENSE), without warranty. Each standalone script includes the full license. The iPhone ZIP also contains a separate `LICENSE` file and `THIRD-PARTY-NOTICES.txt`. Bundled libraries retain their own [copyright and license notices](THIRD-PARTY-NOTICES.txt). The [build scripts](tools/) and [pinned sources](tools/inputs.json) are available here. Migaku and its artwork belong to their respective owners.

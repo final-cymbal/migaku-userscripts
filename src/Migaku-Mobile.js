@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Mobile
 // @namespace    local.migaku.mobile
-// @version      2.0.2
+// @version      2.0.3
 // @description  Keep Migaku in its dark palette independently of the phone’s appearance.
 // @license      GPL-3.0
 // @match        https://study.migaku.com/*
@@ -96,7 +96,14 @@
   }
   boot.observe(document,{subtree:true,childList:true});
   init();
-  const refresh = () => { recover(); setTimeout(recover,350); };
+  let retry;
+  const refresh = () => {
+    recover();
+    clearTimeout(retry);
+    retry = setTimeout(recover,350);
+  };
+  window.addEventListener('online',refresh);
+  window.addEventListener('offline',refresh);
   original.addEventListener?.('change',refresh);
   window.addEventListener('pageshow',refresh);
   window.addEventListener('load',refresh);

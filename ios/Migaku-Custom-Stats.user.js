@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Custom Stats
 // @namespace    http://tampermonkey.net/
-// @version      0.8.0
+// @version      0.8.1
 // @author       sguadalupe
 // @description  More stats for Migaku Memory.
 // @license      GPL-3.0
@@ -17,7 +17,7 @@
 // Original Migaku Custom Stats 0.3.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Original script: https://greasyfork.org/scripts/532595
 // Upstream source: https://github.com/SebastianGuadalupe/MigakuStats
-// Modified by final-cymbal on 2026-12-29 for offline dependencies, shared updates, compact layout, deck filters, forecasts and review accuracy.
+// Modified by final-cymbal on 2026-12-31 for offline dependencies, shared updates, compact layout, deck filters, forecasts and review accuracy.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
 // Source and build instructions: https://github.com/final-cymbal/migaku-userscripts
@@ -27,31 +27,52 @@
 // against the public migaku-official/Migaku-Kanji-Addon addon/kanji.db.
 // Only characters and numeric ranks are included. No extra download at install.
 (function () {
-  async function studyModule() {
-    if (location.origin !== 'https://study.migaku.com') return;
-    const valid = /^https:\/\/study\.migaku\.com\/assets\/ApiWeb-[\w-]+\.js$/;
-    const links = Array.from(document.querySelectorAll('link[rel="modulepreload"]'), el => el.href);
-    const url = [...(performance.getEntriesByType?.('resource') || []).map(e => e.name),...links]
-      .reverse().find(x => valid.test(x));
-    if (url) return url;
-    // Use the import table of this page's own hashed build, never a hard-coded release.
-    const main = Array.from(document.scripts, s => s.src).find(x =>
-      /^https:\/\/study\.migaku\.com\/assets\/index-[\w-]+\.js$/.test(x));
-    if (!main) return;
-    const response = await fetch(main,{cache:'force-cache',mode:'same-origin',redirect:'error'});
+// SPDX-License-Identifier: GPL-3.0-only
+// Serialized into the current Study page. Remember only its own hashed asset
+// URL so long sessions survive Safari dropping old resource timing entries.
+async function studyModule() {
+  if (location.origin !== 'https://study.migaku.com') return;
+  const valid = /^https:\/\/study\.migaku\.com\/assets\/ApiWeb-[\w-]+\.js$/;
+  const main = Array.from(document.scripts, s => s.src).find(x =>
+    /^https:\/\/study\.migaku\.com\/assets\/index-[\w-]+\.js$/.test(x));
+  const saved = document.__mgkStudyAsset;
+  if (main && saved?.main === main && typeof saved.url === 'string' && valid.test(saved.url)) return saved.url;
+  const remember = url => {
+    if (main) document.__mgkStudyAsset = {main, url};
+    return url;
+  };
+  const links = Array.from(document.querySelectorAll('link[rel="modulepreload"]'), el => el.href);
+  const url = [...(performance.getEntriesByType?.('resource') || []).map(e => e.name), ...links]
+    .reverse().find(x => valid.test(x));
+  if (url) return remember(url);
+  if (!main) return;
+
+  // Last resort for an already open tab. Bound both headers and stream reads.
+  const offline = navigator.onLine === false;
+  if (saved?.main === main && saved.offline === offline && saved.retry > Date.now()) return;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1800);
+  try {
+    const response = await fetch(main,{cache:offline ? 'only-if-cached' : 'force-cache',
+      mode:'same-origin',redirect:'error',signal:controller.signal});
     if (!response.ok || !response.body) return;
     const reader = response.body.getReader(), decoder = new TextDecoder();
     let prefix = '';
-    try {
-      while (prefix.length < 16384) {
-        const {value,done} = await reader.read();
-        if (done) break;
-        prefix += decoder.decode(value.subarray(0,16384),{stream:true});
-        const asset = prefix.match(/['"](?:\.\/|\/?assets\/)(ApiWeb-[\w-]+\.js)['"]/);
-        if (asset) return new URL(asset[1],main).href;
-      }
-    } finally { reader.cancel().catch(() => {}); }
+    while (prefix.length < 16384) {
+      const {value,done} = await reader.read();
+      if (done) break;
+      prefix += decoder.decode(value.subarray(0,16384),{stream:true});
+      const asset = prefix.match(/['"](?:\.\/|\/?assets\/)(ApiWeb-[\w-]+\.js)['"]/);
+      if (asset) return remember(new URL(asset[1],main).href);
+    }
+  } catch { /* Continue with locally available data. */ }
+  finally {
+    clearTimeout(timer);
+    controller.abort();
+    if (!document.__mgkStudyAsset?.url || document.__mgkStudyAsset.main !== main)
+      document.__mgkStudyAsset = {main, offline, retry:Date.now()+15000};
   }
+}
 // SPDX-License-Identifier: GPL-3.0-only
 // This small route handler runs without the dashboard or a second SQL database.
 function accuracyPercentages(total, misses) {
@@ -75,6 +96,7 @@ async function liveAccuracy(lang) {
 }
 
 let activeSummary, readSavedAccuracy;
+window.addEventListener('online', () => activeSummary?.retry?.());
 function syncReviewSummary() {
   const root = /^\/study-summary\/?$/.test(location.pathname)
     && document.querySelector('.StudySummary__knownWord');
@@ -91,27 +113,38 @@ function syncReviewSummary() {
   host.setAttribute('aria-label', 'Review accuracy today');
   host.hidden = true;
   const ui = host.attachShadow({mode:'open'});
-  activeSummary = {host, lang};
+  const state = activeSummary = {host, lang};
   root.prepend(host);
   const valid = () => activeSummary?.host === host && host.isConnected &&
     /^\/study-summary\/?$/.test(location.pathname);
-  async function show() {
-    let counts, timer;
-    try {
-      counts = await Promise.race([
-        liveAccuracy(lang),
-        new Promise(resolve => { timer = setTimeout(resolve, 4000); })
-      ]);
-    } catch { /* Older Study build. */ }
-    finally { clearTimeout(timer); }
+  // The loaded app can still have fresher counts offline. Give it a short
+  // head start and accept a late response only for the same summary.
+  let attempt = 0;
+  function show() {
     if (!valid()) return;
-    const saved = !counts;
-    if (saved) {
-      // Only fall back to the local snapshot if the live read is unavailable.
-      if (!readSavedAccuracy) startDashboard();
-      counts = await readSavedAccuracy(lang);
+    const key = ++attempt;
+    let live = false, started = false;
+    state.retry = show;
+    async function fallback() {
+      if (started || live || !valid() || key !== attempt) return;
+      started = true;
+      try {
+        if (!readSavedAccuracy) startDashboard();
+        const counts = await readSavedAccuracy(lang);
+        if (counts && !live && valid() && key === attempt) render(counts, true);
+      } catch { /* No local sync yet. Leave Migaku's own summary visible. */ }
     }
-    if (!valid() || !counts) return;
+    const timer = setTimeout(fallback, navigator.onLine === false ? 250 : 1500);
+    liveAccuracy(lang).catch(() => null).then(counts => {
+      clearTimeout(timer);
+      if (!valid() || key !== attempt) return;
+      if (!counts) return fallback();
+      live = true;
+      state.retry = null;
+      render(counts, false);
+    });
+  }
+  function render(counts, saved) {
     const {total, misses} = counts;
     const [pass, fail] = accuracyPercentages(total, misses);
     ui.innerHTML = `<style>
@@ -146,7 +179,7 @@ function syncReviewSummary() {
     }
     host.hidden = false;
   }
-  show().catch(() => { /* Keep the native summary usable during sync. */ });
+  show();
 }
 
 let refreshStats;
@@ -5259,23 +5292,42 @@ line.match(/(\w+\.vue[?:])/)
     isLoading: false,
     error: null
   };
-  function initDB() {
+  // SPDX-License-Identifier: GPL-3.0-only
+  // One read-only snapshot on demand. A suspended tab may resume with a
+  // blocked IndexedDB request. Stop waiting and close any late connection.
+  function readSnapshot(session = {}) {
     return new Promise((resolve, reject) => {
-      logger.debug(`Opening IndexedDB: ${DB_CONFIG.DB_NAME}`);
-      const request = indexedDB.open(DB_CONFIG.DB_NAME);
-      request.onerror = (event) => {
-        const error = event.target.error;
-        logger.error(`IndexedDB error: ${error?.message}`);
-        reject(new Error(`IndexedDB error: ${error?.message}`));
-      };
-      request.onsuccess = (event) => {
-        const db = event.target.result;
-        logger.debug(`Connected to IndexedDB: ${DB_CONFIG.DB_NAME}`);
-        resolve(db);
-      };
-      request.onupgradeneeded = () => {
-        request.transaction?.abort();
-        reject(new Error("Open Migaku Study and finish syncing before loading statistics."));
+      const open = indexedDB.open('srs');
+      let tx, ended = false;
+      function finish(error, bytes) {
+        if (ended) return;
+        ended = true;
+        clearTimeout(timer);
+        session.cancel = null;
+        if (error) {
+          try { tx?.abort(); } catch { /* Already complete. */ }
+          reject(new Error(error));
+        } else resolve(bytes);
+      }
+      const timer = setTimeout(() => finish('timeout'), 12000);
+      session.cancel = () => finish('cancelled');
+      open.onupgradeneeded = () => open.transaction.abort();
+      open.onblocked = open.onerror = () => finish('sync');
+      open.onsuccess = () => {
+        const db = open.result;
+        try {
+          if (ended) return;
+          tx = db.transaction('data', 'readonly');
+          const q = tx.objectStore('data').getAll(undefined, 1);
+          tx.onabort = () => finish('sync');
+          tx.oncomplete = () => {
+            const data = q.result[0]?.data;
+            const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
+            if (bytes instanceof Uint8Array && bytes.byteLength) finish(null, bytes);
+            else finish('sync');
+          };
+        } catch { finish('sync'); }
+        finally { db.close(); }
       };
     });
   }
@@ -5321,7 +5373,6 @@ line.match(/(\w+\.vue[?:])/)
     return pending;
   }
   async function readDatabase(generation) {
-    let idb = null;
     try {
       if (dbState.db) {
         logger.debug("Using existing database instance");
@@ -5329,42 +5380,7 @@ line.match(/(\w+\.vue[?:])/)
       }
       dbState.isLoading = true;
       dbState.error = null;
-      idb = await initDB();
-      if (!idb.objectStoreNames.contains(DB_CONFIG.OBJECT_STORE)) {
-        const error = `Object store "${DB_CONFIG.OBJECT_STORE}" not found in database "${DB_CONFIG.DB_NAME}"`;
-        logger.error(error);
-        logger.error(`Available stores: ${Array.from(idb.objectStoreNames).join(", ")}`);
-        dbState.error = error;
-        dbState.isLoading = false;
-        return null;
-      }
-      const data = await new Promise((resolve, reject) => {
-        const transaction = idb.transaction([DB_CONFIG.OBJECT_STORE], "readonly");
-        const objectStore = transaction.objectStore(DB_CONFIG.OBJECT_STORE);
-        const getAllRequest = objectStore.getAll(undefined, 1);
-        transaction.oncomplete = () => {
-          logger.debug("Read transaction completed");
-        };
-        transaction.onerror = (event) => {
-          const error = event.target.error;
-          logger.error("Read transaction error:", error);
-          reject(error);
-        };
-        getAllRequest.onsuccess = (event) => {
-          const allRecords = event.target.result;
-          logger.debug(`Retrieved ${allRecords.length} records from ${DB_CONFIG.OBJECT_STORE}`);
-          if (!allRecords || allRecords.length === 0 || !allRecords[0]?.data || !(allRecords[0].data instanceof Uint8Array)) {
-            reject(new Error("Invalid data structure in IndexedDB"));
-            return;
-          }
-          resolve(allRecords[0].data);
-        };
-        getAllRequest.onerror = (event) => {
-          const error = event.target.error;
-          logger.error("Error getting record:", error);
-          reject(error);
-        };
-      });
+      const data = await readSnapshot();
       const decompressedData = decompressData(data);
       if (!decompressedData) {
         dbState.error = "Failed to decompress database data";
@@ -5394,7 +5410,6 @@ line.match(/(\w+\.vue[?:])/)
       dbState.isLoading = false;
       return null;
     } finally {
-      idb?.close();
       if (generation === databaseGeneration) dbState.isLoading = false;
     }
   }
@@ -12371,7 +12386,7 @@ line.match(/(\w+\.vue[?:])/)
     try {
       const day = getChartDayNumber(getStudyDate());
       const db = await loadDatabase();
-      return readAccuracy(db, lang, APP_SETTINGS.DEFAULT_DECK_ID, day, day).total;
+      if (db) return readAccuracy(db, lang, APP_SETTINGS.DEFAULT_DECK_ID, day, day).total;
     } finally {
       if (!mounted && !onStatsRoute()) clearDatabaseCache();
     }

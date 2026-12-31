@@ -21,6 +21,7 @@ async function liveAccuracy(lang) {
 }
 
 let activeSummary, readSavedAccuracy;
+window.addEventListener('online', () => activeSummary?.retry?.());
 function syncReviewSummary() {
   const root = /^\/study-summary\/?$/.test(location.pathname)
     && document.querySelector('.StudySummary__knownWord');
@@ -37,27 +38,38 @@ function syncReviewSummary() {
   host.setAttribute('aria-label', 'Review accuracy today');
   host.hidden = true;
   const ui = host.attachShadow({mode:'open'});
-  activeSummary = {host, lang};
+  const state = activeSummary = {host, lang};
   root.prepend(host);
   const valid = () => activeSummary?.host === host && host.isConnected &&
     /^\/study-summary\/?$/.test(location.pathname);
-  async function show() {
-    let counts, timer;
-    try {
-      counts = await Promise.race([
-        liveAccuracy(lang),
-        new Promise(resolve => { timer = setTimeout(resolve, 4000); })
-      ]);
-    } catch { /* Older Study build. */ }
-    finally { clearTimeout(timer); }
+  // The loaded app can still have fresher counts offline. Give it a short
+  // head start and accept a late response only for the same summary.
+  let attempt = 0;
+  function show() {
     if (!valid()) return;
-    const saved = !counts;
-    if (saved) {
-      // Only fall back to the local snapshot if the live read is unavailable.
-      if (!readSavedAccuracy) startDashboard();
-      counts = await readSavedAccuracy(lang);
+    const key = ++attempt;
+    let live = false, started = false;
+    state.retry = show;
+    async function fallback() {
+      if (started || live || !valid() || key !== attempt) return;
+      started = true;
+      try {
+        if (!readSavedAccuracy) startDashboard();
+        const counts = await readSavedAccuracy(lang);
+        if (counts && !live && valid() && key === attempt) render(counts, true);
+      } catch { /* No local sync yet. Leave Migaku's own summary visible. */ }
     }
-    if (!valid() || !counts) return;
+    const timer = setTimeout(fallback, navigator.onLine === false ? 250 : 1500);
+    liveAccuracy(lang).catch(() => null).then(counts => {
+      clearTimeout(timer);
+      if (!valid() || key !== attempt) return;
+      if (!counts) return fallback();
+      live = true;
+      state.retry = null;
+      render(counts, false);
+    });
+  }
+  function render(counts, saved) {
     const {total, misses} = counts;
     const [pass, fail] = accuracyPercentages(total, misses);
     ui.innerHTML = `<style>
@@ -92,5 +104,5 @@ function syncReviewSummary() {
     }
     host.hidden = false;
   }
-  show().catch(() => { /* Keep the native summary usable during sync. */ });
+  show();
 }

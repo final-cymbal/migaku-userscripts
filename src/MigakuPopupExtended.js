@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.13.0
+// @version      0.14.0
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.meta.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
@@ -22,7 +22,7 @@
 
 // Original MigakuPopupExtended 0.1.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Upstream project: https://github.com/SebastianGuadalupe/MigakuPopupExtended
-// Modified by final-cymbal on 2026-12-29. This fork adds Academy notes, review
+// Modified by final-cymbal on 2026-12-31. This fork adds Academy notes, review
 // shortcuts, verb breakdowns, word tracking, word previews and fallback handling.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
@@ -115,33 +115,7 @@
     };
   }
 
-  // Run only inside the active app. Safari may have dropped the initial
-  // resource timing entries by the time a user opens a long study session.
-  async function studyModule() {
-    if (location.origin !== 'https://study.migaku.com') return;
-    const valid = /^https:\/\/study\.migaku\.com\/assets\/ApiWeb-[\w-]+\.js$/;
-    const links = Array.from(document.querySelectorAll('link[rel="modulepreload"]'), el => el.href);
-    const url = [...(performance.getEntriesByType?.('resource') || []).map(e => e.name),...links]
-      .reverse().find(x => valid.test(x));
-    if (url) return url;
-    // Use the import table of this page's own hashed build, never a hard-coded release.
-    const main = Array.from(document.scripts, s => s.src).find(x =>
-      /^https:\/\/study\.migaku\.com\/assets\/index-[\w-]+\.js$/.test(x));
-    if (!main) return;
-    const response = await fetch(main,{cache:'force-cache',mode:'same-origin',redirect:'error'});
-    if (!response.ok || !response.body) return;
-    const reader = response.body.getReader(), decoder = new TextDecoder();
-    let prefix = '';
-    try {
-      while (prefix.length < 16384) {
-        const {value,done} = await reader.read();
-        if (done) break;
-        prefix += decoder.decode(value.subarray(0,16384),{stream:true});
-        const asset = prefix.match(/['"](?:\.\/|\/?assets\/)(ApiWeb-[\w-]+\.js)['"]/);
-        if (asset) return new URL(asset[1],main).href;
-      }
-    } finally { reader.cancel().catch(() => {}); }
-  }
+  // @include tools/study-module.js
   function studyScript(action) {
     return '(()=>{' + studyModule.toString() + ';(' + action.toString() + ')(document.currentScript)})()';
   }
@@ -196,14 +170,15 @@
         if (channel.dataset.cancel === 'yes') return;
         try {
           const card = await deadline(api.CardMgr_getCourseCard({id, x:true, discard}), 7000);
+          if (!card) throw new Error('incomplete');
           consecutive = 0;
-          if (!card || isLocked(card.isLocked) || (card.typeId != null && Number(card.typeId) !== 5)) continue;
+          if (isLocked(card.isLocked) || (card.typeId != null && Number(card.typeId) !== 5)) continue;
           if (card.id != null && String(card.id) !== String(id)) continue;
           if (card.del || card.seedDel || typeof card.char !== 'string' || !/^\p{Unified_Ideograph}$/u.test(card.char.trim())) continue;
           const ch = card.char.trim();
           let fields = card.notes ?? card.note ?? '';
           if (typeof fields === 'string' && fields.trim().startsWith('{')) {
-            try { fields = JSON.parse(fields); } catch { fields = ''; }
+            try { fields = JSON.parse(fields); } catch { failed++; continue; }
           }
           const note = typeof fields === 'string' ? fields : fields?.note;
           const story = fields?.story;
@@ -263,6 +238,8 @@
 
   function syncAcademy(manual = false) {
     if (!IS_STUDY) return;
+    const offline = navigator.onLine === false;
+    if (offline && !manual) return;
     if (syncing) {
       if (manual) {
         notify('Kanji Academy is already loading…');
@@ -287,23 +264,27 @@
         if (!cache.refs && /module|signing in|still loading/i.test(status)) nextCheck = Date.now()+15000;
         return;
       }
-      const entries = result.partial ? readAcademy().entries : {};
+      // An explicit refresh can still read locally available course cards.
+      // Never replace a complete index with an interrupted or offline read.
+      const partial = offline || navigator.onLine === false || result.partial;
+      const previous = partial ? readAcademy() : {};
+      const entries = previous.entries || {};
       let count = 0;
       for (const card of result.cards) {
         const info = academyInfo(card);
         if (info) { entries[info.character] = info; count++; }
       }
-      const noteIds = {...(result.partial ? readAcademy().noteIds : {}), ...result.noteIds};
-      if (!count && !Object.keys(noteIds).length) { status = 'No usable Academy stories found. KanjiAPI is still available.'; return; }
-      const updated = result.partial ? 0 : Date.now();
-      const refs = {...(result.partial ? readAcademy().refs : {})};
+      const noteIds = {...previous.noteIds, ...result.noteIds};
+      if (!count && !Object.keys(noteIds).length) { status = 'No usable Academy stories found. Built-in readings are still available.'; return; }
+      const updated = partial ? 0 : Date.now();
+      const refs = {...previous.refs};
       for (const [ch,ref] of Object.entries(result.refs)) {
         refs[ch] = {...ref,note:plain(ref.note,8000),story:plain(ref.story,8000)};
       }
       if (!writeAcademy({updated,entries,noteIds,refs})) { status = 'Could not save the Academy index.'; return; }
-      status = 'Kanji Academy · ' + Object.keys(entries).length + ' stories saved' + (result.partial ? ' (partial, refresh to retry).' : '.');
+      status = 'Kanji Academy · ' + Object.keys(entries).length + ' stories saved' + (partial ? ' (partial, refresh online).' : '.');
       if (updated) nextCheck = updated + DAY;
-    })().catch(() => { status = 'Could not update Kanji Academy. KanjiAPI is still available.'; })
+    })().catch(() => { status = 'Could not update Kanji Academy. Built-in readings are still available.'; })
     .finally(() => {
       syncing = null;
       if (stamp === generation && manual) notify(status);
@@ -458,18 +439,21 @@
         }
         return notes.join('\n');
       }
+      const unread = [];
       for (const [ch,id] of ids) {
         if (!Number.isSafeInteger(id) || id === 0 || !dictForm.includes(ch)) continue;
         jobs.push(async () => {
-          const c = await api.CardMgr_getCourseCard({id,x:true});
+          let c;
+          try { c = await api.CardMgr_getCourseCard({id,x:true}); }
+          catch { unread.push(ch); return; }
           if (!available(c) || (c.id != null && String(c.id) !== String(id)) ||
               (c.typeId != null && Number(c.typeId) !== 5) || c.char?.trim() !== ch) return;
-          academy.push(ch);
           let parts = c.notes ?? c.note;
-          const note = personal(parts);
           if (typeof parts === 'string' && parts.trim().startsWith('{')) {
-            try { parts = JSON.parse(parts); } catch { parts = null; }
+            try { parts = JSON.parse(parts); } catch { unread.push(ch); return; }
           }
+          academy.push(ch);
+          const note = personal(parts);
           if (clean(parts?.story)) customStories[ch] = clean(parts.story);
           if (note) kanjiNotes[ch] = note;
         });
@@ -515,21 +499,25 @@
         }
       }
       await Promise.all([reader(),reader(),reader()]);
-      if (!channel.dataset.stop) reply({rows,kanjiNotes,customStories,academy,more:hits.length >= 50,hidden:rows.length < hits.length});
+      if (!channel.dataset.stop) reply({rows,kanjiNotes,customStories,academy,unread,more:hits.length >= 50,hidden:rows.length < hits.length});
     } catch { reply({error:true}); }
   }
   async function localLookup({dictForm,secondary,academyOnly = false}) {
     if (!IS_STUDY || !dictForm || dictForm.length > 128 || secondary.length > 128) return {};
     if (!syncing && !nextCheck) syncAcademy();
-    if (syncing) await (readAcademy().refs ? Promise.race([syncing,new Promise(r => setTimeout(r,1500))]) : syncing);
+    if (syncing && !readAcademy().refs) await Promise.race([syncing,new Promise(r => setTimeout(r,750))]);
     const map = readAcademy().noteIds || {};
     const ids = extractUniqueKanji(dictForm).filter(ch => map[ch]).map(ch => [ch,Number(map[ch])]);
     return new Promise(resolve => {
       const channel = document.createElement('script');
-      const timer = setTimeout(() => { channel.dataset.stop = 'yes'; resolve({}); },6000);
+      const timer = setTimeout(() => {
+        channel.dataset.stop = 'yes';
+        resolve({error:true});
+      },navigator.onLine === false ? 450 : 3000);
       channel.dataset.lookup = JSON.stringify({dictForm,secondary,ids,academyOnly});
       channel.addEventListener('mpkt-result', e => {
         clearTimeout(timer);
+        if (channel.dataset.stop) return;
         try {
           const result = JSON.parse(e.detail);
           const cache = readAcademy();
@@ -597,16 +585,24 @@
       dialog.addEventListener(key, e => e.stopPropagation());
     }
     dialog.showModal();
+    async function bounded(promise) {
+      let timer;
+      try {
+        return await Promise.race([promise,new Promise((_,reject) => {
+          timer = setTimeout(() => reject(new Error('timeout')),6000);
+        })]);
+      } finally { clearTimeout(timer); }
+    }
     try {
       const url = await studyModule();
       const app = document.getElementById('app')?.__vue_app__;
       const japanese = () => document.querySelector('.MIGAKU-SRS[data-mgk-lang-selected="ja"]');
       if (!url || !app || !japanese()) throw new Error();
-      const {default: api} = await import(url);
+      const {default: api} = await bounded(import(url));
       if (typeof api.CardMgr_updateNote !== 'function') throw new Error();
       const read = async () => {
         if (!japanese() || document.getElementById('app')?.__vue_app__ !== app) throw new Error();
-        const c = await api.CardMgr_getCourseCard({id,x:true});
+        const c = await bounded(api.CardMgr_getCourseCard({id,x:true}));
         if (!c || String(c.id) !== String(id) || c.char?.trim() !== ch ||
             Number(c.typeId) !== 5 || c.isLocked || c.del || c.seedDel) throw new Error();
         const notes = typeof c.notes === 'string' ? JSON.parse(c.notes || '{}') : (c.notes || {});
@@ -649,7 +645,7 @@
           if (!dialog.open || !host.isConnected || !japanese()) return;
           const escaped = value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>');
           const note = JSON.stringify({...latest,note:escaped});
-          await api.CardMgr_updateNote({id,note});
+          await bounded(api.CardMgr_updateNote({id,note}));
           if ((await read()).note !== escaped) throw new Error();
           channel.dispatchEvent(new CustomEvent('mpkt-saved',{detail:value}));
           dialog.close();
@@ -768,7 +764,7 @@
       kanji.onclick = async () => {
         if (!panel.hidden) { panel.hidden = true; return; }
         renderLoading(panel,query.dictForm);
-        renderRows(panel,await fetchKanjiRows(chars));
+        renderRows(panel,fetchKanjiRows(chars));
         applyNotes(panel,currentNotes,false);
       };
       tools.append(kanji);
@@ -852,63 +848,68 @@
       heisigKeyword: data.heisig_en ?? null
     };
   }
+  // @kanji-notice
+  function bundledKanji(character) {
+    // Look up a single row without building thousands of objects on every site.
+    const table = /* kanji table */;
+    const index = table.indexOf('\n' + character + '\t');
+    if (index < 0) return;
+    const start = index + character.length + 2;
+    const [on,kun,meanings,strokes,grade,jlpt] = table.slice(start,table.indexOf('\n',start)).split('\t');
+    return {character, bundled:true, meanings:meanings.split('|'),
+      onReadings:on ? on.split('|') : [], kunReadings:kun ? kun.split('|') : [],
+      strokeCount:Number(strokes), grade:Number(grade) || null, jlpt:Number(jlpt) || null};
+  }
   function requestKanji(character) {
-    loadPersistentCache();
-    if (memoryCache.has(character)) {
-      return Promise.resolve(memoryCache.get(character) ?? null);
-    }
-    const pending = pendingRequests.get(character);
-    if (pending) {
-      return pending;
-    }
-    const request = new Promise((resolve) => {
-      _GM_xmlhttpRequest({
-        method: "GET",
-        url: `https://kanjiapi.dev/v1/kanji/${encodeURIComponent(character)}`,
-        headers: { Accept: "application/json" },
-        anonymous: true,
-        timeout: 8000,
-        ontimeout: () => resolve(null),
-        onabort: () => resolve(null),
-        onload: (response) => {
-          try {
-            if (response.status < 200 || response.status >= 300 || !response.responseText) {
-              resolve(null);
-              return;
-            }
-            const parsed = JSON.parse(response.responseText);
-            if (parsed.kanji !== character) { resolve(null); return; }
-            const info = normalizeApiResponse(character, parsed);
-            memoryCache.set(character, info);
-            savePersistentCache();
-            resolve(info);
-          } catch (error) {
-            resolve(null);
-          }
-        },
-        onerror: (error) => {
-          resolve(null);
+    if (pendingRequests.has(character)) return pendingRequests.get(character);
+    const request = new Promise(resolve => {
+      // Some mobile userscript hosts ignore the native request timeout.
+      let handle, finished = false;
+      function finish(info = null) {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        if (info) {
+          memoryCache.set(character,info);
+          savePersistentCache();
         }
-      });
+        resolve(info);
+      }
+      const timer = setTimeout(() => {
+        finish();
+        try { handle?.abort?.(); } catch { /* Already closed. */ }
+      }, 3500);
+      try {
+        handle = _GM_xmlhttpRequest({
+          method: 'GET', anonymous:true, timeout:3500,
+          url: 'https://kanjiapi.dev/v1/kanji/' + encodeURIComponent(character),
+          headers: {Accept:'application/json'},
+          ontimeout: () => finish(), onabort: () => finish(), onerror: () => finish(),
+          onload: response => {
+            if (finished || response.status < 200 || response.status >= 300) return finish();
+            try {
+              const data = JSON.parse(response.responseText);
+              finish(data.kanji === character ? normalizeApiResponse(character,data) : null);
+            } catch { finish(); }
+          }
+        });
+      } catch { finish(); }
     });
-    pendingRequests.set(character, request);
-    request.then(() => pendingRequests.delete(character), () => pendingRequests.delete(character));
+    pendingRequests.set(character,request);
+    request.then(() => pendingRequests.delete(character));
     return request;
   }
-  async function fetchKanjiRows(characters) {
-    // A cached public result never takes precedence over an Academy story.
-    if (syncing) await Promise.race([syncing, new Promise(r => setTimeout(r, 1600))]);
-    const entries = readAcademy().entries;
-    const rows = await Promise.all(characters.map(async character => {
+  function fetchKanjiRows(characters) {
+    const {entries} = readAcademy();
+    return characters.map(character => {
       const match = entries[character];
-      if (match?.character === character && match.story) return { ...match, academy:true };
-      try {
-        const info = await requestKanji(character);
-        if (info) return info;
-      } catch { /* Keep the remaining characters usable. */ }
-      return {character, unavailable:true};
-    }));
-    return rows;
+      if (match?.character === character && match.story) return {...match,academy:true};
+      loadPersistentCache();
+      const saved = memoryCache.get(character) || bundledKanji(character);
+      if (saved) return saved;
+      if (navigator.onLine === false) return {character,unavailable:true};
+      return {character,loading:requestKanji(character)};
+    });
   }
   function cleanText(value) {
     return (value ?? "").replace(/\u200b/g, "").trim();
@@ -1322,6 +1323,44 @@
   function createJishoKanjiUrl(character) {
     return `https://jisho.org/search/${encodeURIComponent(`${character} #kanji`)}`;
   }
+  function renderKanjiInfo(content,row) {
+    const source = createElement("div", "MPKT__source" + (row.academy ? " -academy" : ""),
+      row.academy ? "Kanji Academy" : row.bundled ? "KANJIDIC2 · Built-in" : "KanjiAPI");
+    const heading = row.academy ? row.keyword || row.meaning : row.meanings?.slice(0, 5).join(", ");
+    const meanings = createElement("p", "UiCheckbox__labelText MPKT__meanings",
+      heading || (row.academy ? "" : "No meanings found"));
+    const readings = createElement("div", "MPKT__readings");
+    const chips = createElement("div", "MPKT__chips");
+    if (row.onReadings?.length > 0) {
+      readings.appendChild(createReadingLine("On", row.onReadings.join("・")));
+    }
+    if (row.kunReadings?.length > 0) {
+      readings.appendChild(createReadingLine("Kun", row.kunReadings.join("・")));
+    }
+    if (row.strokeCount != null) {
+      chips.appendChild(createStatusLabel("Strokes", String(row.strokeCount), `${row.strokeCount} strokes`));
+    }
+    if (row.jlpt != null) {
+      chips.appendChild(createStatusLabel("JLPT", `N${row.jlpt}`, `JLPT N${row.jlpt}`));
+    }
+    if (row.grade != null) {
+      chips.appendChild(createStatusLabel("Grade", String(row.grade), `Grade ${row.grade}`));
+    }
+    content.append(source, meanings);
+    if (row.academy) {
+      if (row.keyword && row.meaning && row.keyword.toLowerCase() !== row.meaning.toLowerCase()) {
+        content.append(createElement("p", "MPKT__meaning", row.meaning));
+      }
+      if (row.components?.length) {
+        const parts = createElement("div", "MPKT__parts");
+        for (const component of row.components) parts.append(createElement("span", "MPKT__part", component));
+        content.append(parts);
+      }
+      content.append(createElement("p", "MPKT__story", row.story));
+    }
+    if (readings.children.length > 0) content.appendChild(readings);
+    if (chips.children.length > 0) content.appendChild(chips);
+  }
   function renderRows(panel, rows) {
     panel.replaceChildren();
     panel.hidden = false;
@@ -1331,46 +1370,24 @@
       const rowElement = createElement("section", "MPKT__row");
       const character = createElement("a", "MPKT__character", row.character);
       const content = createElement("div", "MPKT__content");
-      const source = createElement("div", "MPKT__source" + (row.academy ? " -academy" : ""),
-        row.academy ? "Kanji Academy" : "KanjiAPI");
-      const heading = row.academy ? row.keyword || row.meaning : row.meanings?.slice(0, 5).join(", ");
-      const meanings = createElement("p", "UiCheckbox__labelText MPKT__meanings",
-        heading || (row.unavailable ? "No result. Open the character on Jisho or try again." : row.academy ? "" : "No meanings found"));
-      const readings = createElement("div", "MPKT__readings");
-      const chips = createElement("div", "MPKT__chips");
       character.href = createJishoKanjiUrl(row.character);
       character.target = "_blank";
       character.rel = "noopener noreferrer";
       character.title = `Open ${row.character} on Jisho`;
-      if (row.onReadings?.length > 0) {
-        readings.appendChild(createReadingLine("On", row.onReadings.join("・")));
-      }
-      if (row.kunReadings?.length > 0) {
-        readings.appendChild(createReadingLine("Kun", row.kunReadings.join("・")));
-      }
-      if (row.strokeCount != null) {
-        chips.appendChild(createStatusLabel("Strokes", String(row.strokeCount), `${row.strokeCount} strokes`));
-      }
-      if (row.jlpt != null) {
-        chips.appendChild(createStatusLabel("JLPT", `N${row.jlpt}`, `JLPT N${row.jlpt}`));
-      }
-      if (row.grade != null) {
-        chips.appendChild(createStatusLabel("Grade", String(row.grade), `Grade ${row.grade}`));
-      }
-      content.append(source, meanings);
-      if (row.academy) {
-        if (row.keyword && row.meaning && row.keyword.toLowerCase() !== row.meaning.toLowerCase()) {
-          content.append(createElement("p", "MPKT__meaning", row.meaning));
-        }
-        if (row.components?.length) {
-          const parts = createElement("div", "MPKT__parts");
-          for (const component of row.components) parts.append(createElement("span", "MPKT__part", component));
-          content.append(parts);
-        }
-        content.append(createElement("p", "MPKT__story", row.story));
-      }
-      if (readings.children.length > 0) content.appendChild(readings);
-      if (chips.children.length > 0) content.appendChild(chips);
+      if (row.loading || row.unavailable) {
+        const message = () => navigator.onLine === false ? 'Not saved on this device. Try again online.' : 'No result. Try again later.';
+        const placeholder = createElement('p','MPKT__meanings',row.loading ? 'Looking up…' : message());
+        content.append(placeholder);
+        // Keep local rows usable while other characters load. Only replace
+        // this placeholder, leaving personal notes and links in place.
+        row.loading?.then(info => {
+          if (!placeholder.isConnected) return;
+          if (!info) { placeholder.textContent = message(); return; }
+          const fragment = document.createDocumentFragment();
+          renderKanjiInfo(fragment,info);
+          placeholder.replaceWith(fragment);
+        });
+      } else renderKanjiInfo(content,row);
       rowElement.append(character, content);
       list.appendChild(rowElement);
     }
@@ -1425,13 +1442,19 @@
       }
       list.append(words);
     }
+    // Keep saved personal text on Study. Only use it when the live reader
+    // failed, never after a live result omits a locked or removed card.
+    const saved = includeWords && IS_STUDY && (!result?.academy || result.unread?.length) &&
+      document.querySelector('.MIGAKU-SRS[data-mgk-lang-selected="ja"]') && readAcademy().refs;
     for (const row of list.querySelectorAll('.MPKT__row')) {
       const ch = row.querySelector('.MPKT__character')?.textContent;
-      const note = result?.kanjiNotes?.[ch];
-      const story = result?.customStories?.[ch];
+      const ref = (!result?.academy || result.unread?.includes(ch)) && saved?.[ch];
+      const note = ref?.note || result?.kanjiNotes?.[ch];
+      const story = ref?.story || result?.customStories?.[ch];
       const content = row.querySelector('.MPKT__content');
-      if (story) content.append(noteBlock('My mnemonic · ' + ch,story));
-      if (note) content.append(noteBlock('My Academy note · ' + ch,note));
+      const label = ref ? 'Saved · ' : '';
+      if (story) content.append(noteBlock(label + 'My mnemonic · ' + ch,story));
+      if (note) content.append(noteBlock(label + 'My Academy note · ' + ch,note));
       if (!result?.academy?.includes(ch)) continue;
       const edit = createElement('button','MPKT__edit', (note ? 'Edit' : 'Add') + ' Academy note' + (includeWords ? '' : ' in Study'));
       edit.type = 'button';
@@ -1486,7 +1509,7 @@
     if (IS_STUDY && !nextCheck) syncAcademy();
     const params = popupParams(entry,word);
     const lookup = IS_STUDY ? localLookup(params) : null;
-    const rows = await fetchKanjiRows(characters);
+    const rows = fetchKanjiRows(characters);
     if (state.renderToken !== renderToken || !entry.isConnected) return;
     if (getTargetWord(entry) !== word) { deactivateKanjiTab(entry); return; }
     if (rows.length === 0) {
@@ -1529,7 +1552,7 @@
     for (let i=0;i<100 && !document.querySelector('.MIGAKU-SRS[data-mgk-lang-selected="ja"]');i++)
       await new Promise(resolve=>setTimeout(resolve,150));
     if (location.href !== startUrl || !document.querySelector('.MIGAKU-SRS[data-mgk-lang-selected="ja"]')) return;
-    await syncAcademy();
+    if (!readAcademy().refs?.[ch]) await syncAcademy();
     if (location.href !== startUrl) return;
     const ref = readAcademy().refs?.[ch];
     if (!ref) return notify('No unlocked Kanji Academy card for ' + ch + '.');
@@ -1863,8 +1886,9 @@
     // Keep only this side's dictionary entries. Never reuse flags or save inputs.
     async function readWords(input,signal) {
       const node=current;
+      const limit=input.track ? undefined : navigator.onLine === false ? 350 : 1200;
       if (node && node===detailFields()) {
-        const result=await wordRequest(collectionWords,{...input,detail:true,path:location.pathname},signal);
+        const result=await wordRequest(collectionWords,{...input,detail:true,path:location.pathname},signal,limit);
         if (!signal?.aborted && node===current && card()===node && result.words) {
           chars=extractUniqueKanji(result.words.filter(w=>!w.individual).map(w=>w.dictForm).join(''));
           updateAcademy();
@@ -1875,7 +1899,7 @@
         }
         return result;
       }
-      const result=await wordRequest(studyWords,{...input,parsedSide},signal);
+      const result=await wordRequest(studyWords,{...input,parsedSide},signal,limit);
       if (result.parsedSide && current===node && !signal?.aborted) parsedSide=result.parsedSide;
       return result;
     }
@@ -1939,7 +1963,7 @@
         const result=await readWords({track:true,summary:true},controller.signal);
         if (!active()) return;
         if (Number.isInteger(result.count)) setTracked(result.count);
-        else if (attempt<2) countTimer=setTimeout(()=>check(attempt+1),650*(attempt+1));
+        else if (navigator.onLine!==false && attempt<2) countTimer=setTimeout(()=>check(attempt+1),650*(attempt+1));
         else {
           setTracked('?');
           if (total.textContent==='…') total.textContent='?';
@@ -2023,15 +2047,27 @@
       }
       const result = await readWords({track});
       if (!valid()) return;
-      if (result.error) {dirty=true;status.textContent=result.error;return;}
       if (track) {
+        if (result.error) {dirty=true;status.textContent=result.error;return;}
         return showTracking(result.words,valid,change=>
           readWords({track:true,change,stamp:result.stamp}),n=>{
             setTracked(n);
             notifyStats(result);
           },!!result.sentence);
       }
-      const options=result.words.filter(w=>extractUniqueKanji(w.dictForm).length);
+      const options=(result.words || []).filter(w=>extractUniqueKanji(w.dictForm).length);
+      if (!options.length) {
+        // The app or parser may be unreachable. Only use text actually visible
+        // on this side. Never pass this fallback to Track or word-card search.
+        const seen=new Set();
+        for (const {text} of visibleVerbLines(current,true)) {
+          for (const [dictForm] of text.matchAll(/\p{Unified_Ideograph}{1,10}/gu)) {
+            if (seen.has(dictForm)) continue;
+            seen.add(dictForm);
+            options.push({dictForm,secondary:'',displayOnly:true});
+          }
+        }
+      }
       if (!options.length) { status.textContent='No kanji on this side.'; return; }
       async function select(word,btn) {
         if (!valid()) return;
@@ -2045,7 +2081,7 @@
         renderLoading(body,dictForm);
         if (!nextCheck) syncAcademy();
         const lookup = localLookup({dictForm,secondary,academyOnly:word.displayOnly});
-        const rows = await fetchKanjiRows(extractUniqueKanji(dictForm));
+        const rows = fetchKanjiRows(extractUniqueKanji(dictForm));
         if (!valid() || token!==selection) return;
         renderRows(body,rows);
         const notes = await lookup;
@@ -2063,6 +2099,9 @@
           host.hasAttribute('data-detail') || /^\/(card|collection)\//.test(location.pathname))) sync();
     };
     setInterval(()=>{if(!document.hidden) sync();},1500);
+    window.addEventListener('online',()=>{
+      if (!dialog.open && tracked.textContent==='?') recount();
+    });
     document.addEventListener('visibilitychange',()=>{
       if (document.hidden) cancelCount();
       else { sync(); recount(); }

@@ -118,14 +118,16 @@ function trackingWords() {
     // Follow Migaku's own dictionary action. Give offline devices a bounded
     // wait, and report a local save separately from a completed sync.
     let timer, syncPending=true;
-    try {
-      const result = await Promise.race([
-        api.Syncer_pushSync(),
-        new Promise(resolve=>{timer=setTimeout(()=>resolve(false),3000);})
-      ]);
-      syncPending = result===false || result?.isSuccess===false;
-    } catch { /* A local read still tells us if Migaku saved the change. */ }
-    finally { clearTimeout(timer); }
+    if (globalThis.navigator?.onLine !== false) {
+      try {
+        const result = await Promise.race([
+          api.Syncer_pushSync(),
+          new Promise(resolve=>{timer=setTimeout(()=>resolve(false),3000);})
+        ]);
+        syncPending = result===false || result?.isSuccess===false;
+      } catch { /* A local read still tells us if Migaku saved the change. */ }
+      finally { clearTimeout(timer); }
+    }
     await readFlags(api,matches);
     if (!valid()) return changed;
     paint();
@@ -173,7 +175,7 @@ function detailCard() {
   return {id,deck,course:!match,fields};
 }
 
-function wordRequest(action,data,signal) {
+function wordRequest(action,data,signal,timeout=10000) {
   return new Promise(resolve=>{
     const channel=document.createElement('script');
     channel.dataset.selection=JSON.stringify(data);
@@ -192,7 +194,7 @@ function wordRequest(action,data,signal) {
     timer=setTimeout(()=>{
       channel.dataset.cancel='yes';
       finish({error:'Migaku did not respond. Check the word in Migaku before retrying.'});
-    },10000);
+    },timeout);
     channel.addEventListener('mpkt-words',event=>{
       try { finish(JSON.parse(event.detail)); }
       catch { finish({error:'Could not read the card.'}); }
