@@ -89,7 +89,7 @@ async function run(browser, mobile, data) {
       const fields=academy?'CourseStudyCard__fields':detail?'CardDetailsContent__fields':'StudyCard__fields';
       document.querySelector('main').innerHTML=`<div id="${detail?'detail':'study-content'}" style="padding:140px 20px">
         <div class="${academy?(detail?'CourseCardPage':'StudyCardCourse'):'StudyCard'}">
-          <div class="${fields}"><p>猫</p><p>稼げる。</p><span hidden>秘密</span></div>
+          <div class="${fields}"><p>猫</p><p>稼げる。</p><p>屋根が落ちていたりして</p><span hidden>秘密</span></div>
         </div></div>`;
       document.getElementById('app').__vue_app__.config.globalProperties.$pinia._s.set('list',
         {currentCardDetail:academy && detail ? {cardId:id,deckId:2}:null});
@@ -109,6 +109,13 @@ async function run(browser, mobile, data) {
     await press(done);
     await press(tools.getByRole('button',{name:'Verbs'}));
     await dialog.locator('u').filter({hasText:'稼げる'}).waitFor();
+    const listing=dialog.locator('.verbText > div').filter({hasText:'屋根'});
+    assert.equal((await listing.locator('[data-verb]').allTextContents()).join(''),'落ちていたりして');
+    await press(listing.getByRole('button',{name:'落',exact:true}));
+    await press(listing.getByRole('button',{name:'り',exact:true}));
+    assert.deepEqual(await dialog.locator('u').allTextContents(),['落ちていたり']);
+    assert.deepEqual(await dialog.locator('.forms > *').allTextContents(),['落ちる','て-form','ている','たり-form']);
+    assert(await dialog.evaluate(el=>el.clientWidth>=el.scrollWidth-1));
     await press(done);
     console.log(mobile?'WebKit':'Chromium',route,academy?'Academy':'Custom','offline badge, notes, kanji and verbs passed');
   }

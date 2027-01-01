@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.14.0
+// @version      0.14.1
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.meta.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
@@ -22,7 +22,7 @@
 
 // Original MigakuPopupExtended 0.1.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Upstream project: https://github.com/SebastianGuadalupe/MigakuPopupExtended
-// Modified by final-cymbal on 2026-12-31. This fork adds Academy notes, review
+// Modified by final-cymbal on 2027-01-01. This fork adds Academy notes, review
 // shortcuts, verb breakdowns, word tracking, word previews and fallback handling.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
@@ -2445,6 +2445,21 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
     }
 
     return function match(lemma, pos, surface) {
+      // たり / だり attaches to the complete た-form, including auxiliaries.
+      // It does not itself put the sentence in the past. Only a following
+      // する can supply tense here, e.g. 読んでいたりした.
+      const listing=surface.match(/[ただ]り(する|して|した|します|しました|しない|しなかった|している|していた|してる|してた)?$/u);
+      if (listing) {
+        const tags=match(lemma,pos,surface.slice(0,listing.index+1));
+        if (tags?.at(-1)!=='Past' || tags.includes('たり-form')) return;
+        tags[tags.length-1]='たり-form';
+        const ending=listing[1];
+        if (ending) {
+          tags.push('する');
+          if (ending!=='する') tags.push(...match('する','vs',ending));
+        }
+        return tags;
+      }
       const parts=base(lemma,pos);
       if (!parts) return;
       if (surface===lemma) return ['Plain'];
@@ -2469,7 +2484,6 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
         }
         if (surface===past) return 'Past';
         if (surface===past+'ら') return 'たら-form';
-        if (surface===past+'り') return 'たり-form';
         for (const [start,table] of [[stem,polite],[neg,negative],[stem,desire],[te,auxiliaries]]) {
           if (!surface.startsWith(start)) continue;
           const found=table.find(([end])=>surface===start+end);
@@ -2629,14 +2643,17 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
       for (let n=full.length; n>stem.length; n--) {
         const ending=full.slice(n);
         if (exact && ending && ending!=='と') break;
-        const adverb=/^\p{Unified_Ideograph}/u.test(next) && /^(?:よく|もう|また|すぐ|まだ|あまり|どう)$/.test(ending);
+        // Subtitles can join the end of one clause and the next adverb.
+        const adverb=/^\p{Unified_Ideograph}/u.test(next) && ending.match(/(?:よく|もう|また|すぐ|まだ|あまり|どう)$/u);
+        const rest=adverb ? ending.slice(0,adverb.index) : ending;
         const purpose=!exact && /^ように(?:な[らりるれろっ][ぁ-ゖ]*|し[ぁ-ゖ]*|する)?$/u.test(ending);
-        if (ending && !adverb && !purpose && !final.test(ending)) continue;
+        if (rest && !purpose && !final.test(rest)) continue;
         const surface=full.slice(0,n);
         const tags=match(lemma,pos,surface);
         if (!tags) continue;
+        if (tags.at(-1)==='たり-form' && rest==='し') continue;
         if (purpose && tags[0]!=='Plain' && !/(?:る|ない)$/u.test(surface)) continue;
-        if (tags.at(-1)==='て-form' && ending && !adverb && !/^(?:よ|ね|よね|さ)$/.test(ending)) continue;
+        if (tags.at(-1)==='て-form' && rest && !/^(?:よ|ね|よね|さ)$/.test(rest)) continue;
         if (!exact && tags[0]==='Plain' && text.trim()===surface) continue;
         if (!exact && tags[0]==='Imperative' && (ending || !/^[！!]/u.test(next))) continue;
         // A selected と after a complete construction can introduce a quote.
@@ -2650,6 +2667,7 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
     for (const line of lines) {
       const {text,tokens}=line;
       const anchors=new Map(tokens.map(t=>[t.start,t]));
+      let listEnd=-1;
       for (let start=0; start<text.length && (!exact || start===0); start++) {
         const ch=text[start], token=anchors.get(start), options=new Map();
         const add=({lemma,pos,stem})=>{
@@ -2663,8 +2681,8 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
         // Inside an apparent compound, require an explicit word boundary
         // rather than reporting its final verb as an independent word.
         const left=text[start-1] || '';
-        const boundary=!left || !/[ぁ-ゖ]/u.test(left) || /[をはがにもへとのでてくどず]/u.test(left) ||
-          /(?:どう|こう|もう|そう|あまり|やはり|やっぱり|から|なら|まで|まだ|また|より|ずつ|かなり|しっかり|ゆっくり|っきり)$/.test(text.slice(0,start));
+        const boundary=start===listEnd || !left || !/[ぁ-ゖ]/u.test(left) || /[をはがにもへとのでてくどず]/u.test(left) ||
+          /(?:どう|こう|もう|そう|あまり|やはり|やっぱり|から|なら|まで|まだ|また|より|ずつ|かなり|[くぐ]らい|しっかり|ゆっくり|っきり)$/.test(text.slice(0,start));
         if ((boundary || token) && /[\p{Unified_Ideograph}ァ-ヺ]/u.test(ch) &&
             !(!token && /[ァ-ヺー]/u.test(ch) && /[ァ-ヺー]/u.test(left))) {
           for (const entry of entries(ch)) add(entry);
@@ -2704,6 +2722,7 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
           const [only]=options.values();
           const extended=only.lemma.endsWith('する') || only.tags.includes('も + する') ||
             (only.tags[0]==='Potential' && token.end<=start+only.lemma.length-1) ||
+            (only.tags.includes('たり-form') && token.end<=start+only.lemma.length-1) ||
             (only.tags.includes('ている (short)') && token.end<=start+only.surface.length-2);
           if (!extended || start+only.surface.length<=token.end) continue;
         }
@@ -2722,6 +2741,8 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
         if (!anchored && /なで$/.test(before) && /^(?:下ろ|上げ)/.test(item.surface)) continue;
         // Mark every occurrence, even when the list shows its breakdown only once.
         onMatch?.(line,start,start+item.surface.length);
+        // A verified たり can start the next item without a comma.
+        if (item.tags.at(-1)==='たり-form') listEnd=start+item.surface.length;
         start+=item.surface.length-1;
         const key=item.lemma+'|'+item.surface;
         if (results.length>=12 || seen.has(key)) continue;
@@ -2750,6 +2771,7 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
         const ability=tags.includes('Negative') ? (past?'couldn’t':'can’t') : (past?'could':'can');
         labels[0]='Potential ('+ability+')';
       }
+      if (tags.at(-2)==='する' && tags.at(-1)==='て-form') labels.splice(-2,2,'する → して');
       if (labels.length>1 && labels[0]==='て-form' && labels.at(-1)==='て-form') labels.shift();
       for (const label of labels) forms.append(createElement('span','',label));
       const sentence=createElement('div','example');
@@ -2770,11 +2792,14 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
           : 'れる can mark passive voice, respect or a spontaneous response. Context decides.'));
       }
       if (tags.includes('ている (short)')) {
-        const full=surface.replace(/([てで])(?=る$|た$|て$|ま[すしせ]|な[いかくけ])/u,'$1い');
+        const full=surface.replace(/([てで])(?=る$|た(?:り|$)|て$|ま[すしせ]|な[いかくけ])/u,'$1い');
         if (full!==surface) row.append(createElement('small','','Full form · '+full));
       }
       if (tags.some(t=>t.startsWith('ている'))) {
         row.append(createElement('small','','ている can describe an ongoing action, a resulting state or a habit.'));
+      }
+      if (tags.includes('たり-form')) {
+        row.append(createElement('small','','〜たり / 〜だり can list examples (“…among other things”). It uses the た-form without making the sentence past tense.'));
       }
       if (tags.includes('てみる')) row.append(createElement('small','','てみる means trying an action to see what happens.'));
       if (tags.includes('ておく')) row.append(createElement('small','','ておく can mean doing something in advance or keeping it that way.'));
@@ -2788,9 +2813,9 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
       if (tags.includes('ても')) row.append(createElement('small','','なくても means “even if … doesn’t” or “without …”.'));
       if (tags.includes('てくる')) row.append(createElement('small','','てくる can indicate movement toward the speaker or a change up to a point in time.'));
       if (tags.includes('てしまう (short)')) {
-        const ending=surface.match(/(?:じゃ|じま|ちゃ|ちま)(?:う|った|って)$/u);
+        const ending=surface.match(/(?:じゃ|じま|ちゃ|ちま)(?:う|った|って)(?=り|$)/u);
         if (ending) {
-          const full=surface.slice(0,ending.index)+(/^[じ]/.test(ending[0])?'で':'て')+'しま'+ending[0].slice(2);
+          const full=surface.slice(0,ending.index)+(/^[じ]/.test(ending[0])?'で':'て')+'しま'+surface.slice(ending.index+2);
           row.append(createElement('small','','Full form · '+full));
         }
       }

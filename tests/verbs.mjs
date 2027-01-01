@@ -66,6 +66,16 @@ const cases=[
   ['来る','来よう','Volitional'],['勉強する','勉強しましょう','Polite|Volitional'],
   ['待つ','待とう','Volitional'],['待つ','待てば','Conditional ば'],['寝る','寝たら','たら-form'],
   ['食べる','食べていました','て-form|ている|Polite|Past'],
+  ['落ちる','落ちていたり','て-form|ている|たり-form'],
+  ['落ちる','落ちていたりして','て-form|ている|たり-form|する|て-form'],
+  ['読む','読んだりした','たり-form|する|Past'],
+  ['読む','読んでたり','て-form|ている (short)|たり-form'],
+  ['遊ぶ','遊んでいたりします','て-form|ている|たり-form|する|Polite'],
+  ['見る','見ていなかったり','て-form|ている|Negative|たり-form'],
+  ['食べる','食べておいたり','て-form|ておく|たり-form'],
+  ['する','しなかったり','Negative|たり-form'],
+  ['飲む','飲んじゃったり','て-form|てしまう (short)|たり-form'],
+  ['稼ぐ','稼げたり','Potential|たり-form'],
   ['見る','見ていなかった','て-form|ている|Negative|Past'],
   ['読む','読んでる','て-form|ている (short)'],
   ['する','してた','て-form|ている (short)|Past'],
@@ -84,7 +94,12 @@ const cases=[
 for (const [lemma,surface,tags,pos='verb'] of cases) {
   assert.deepEqual(match(lemma,pos,surface),tags.split('|'),surface);
 }
+for (const ending of 'する して した します しました しない しなかった している していた してる してた'.split(' ')) {
+  assert.ok(match('落ちる','v1','落ちていたり'+ending),ending);
+}
 const reject=[
+  ['落ちる','落ちているり'],['落ちる','落ちていだり'],['落ちる','落ちていたりし'],
+  ['読む','読んたり'],['落ちる','落ちていたりしたり'],['落ちる','落ちていたり','noun'],
   ['飲む','飲んちゃだめ'],['食べる','食べじゃいけない'],['書く','書いてならない'],
   ['帰る','帰らなければならません'],['する','しねばならない'],['行く','行かないといけ'],
   ['読む','読んでよかった'],['行く','行かなくてよかった'],['言う','言ってはいけなく'],
@@ -114,7 +129,8 @@ assert.deepEqual(quote,[{lemma:'言う',before:'一度だけ',surface:'言って
   tags:['て-form','てみる','Want to','Past']}]);
 assert.equal(run([line('食べたかったのに',['食べ','食べる'])])[0].surface,'食べたかった');
 assert.equal(run([line('帰っていたんだよ。',['帰っ','帰る'])])[0].surface,'帰っていた');
-for(const text of ['食べたくなる','食べておいたり','食べてんだ','食べたがってた','食べねえ','食べているXYZ']) {
+assert.deepEqual(run([line('食べておいたり',['食べ','食べる'])]).map(x=>x.surface),['食べておいたり']);
+for(const text of ['食べたくなる','食べておいたりし','食べてんだ','食べたがってた','食べねえ','食べているXYZ']) {
   assert.deepEqual(run([line(text,['食べ','食べる'])]),[],text);
 }
 assert.deepEqual(run([line('食べ',['食べ','食べる']),line('ていた。'),line('食べた。')]),[]);
@@ -125,6 +141,10 @@ console.log('Verb tests passed:',cases.length,'forms,',reject.length,'rejections
 const table=await load();
 assert.equal(table,'\n'+readFileSync(new URL('../src/verb-lexicon.txt',import.meta.url),'utf8'));
 const examples=[
+  ['屋根が落ちていたりして','落ちていたりして'],
+  ['本を読んだり書いたりする。','読んだり 書いたりする'],
+  ['人は住んでいないんですけどもう屋根が落ちていたりして心配なくらい壊れていますね','住んでいない 落ちていたりして 壊れています'],
+  ['落ちていたりし。落ちていたりしそう。当たり前。行ったりして。',''],
   ['力を抑えておかないと暴走するし','抑えておかない 暴走する'],
   ['勉強しなければいけないと思っていたんだけれど','勉強しなければいけない 思っていた'],
   ['早く帰らなくてはいけない。まだ帰ってはいけない。','帰らなくてはいけない 帰ってはいけない'],
@@ -168,6 +188,16 @@ console.log('Full-line tests passed with missing and partial Migaku tags.');
 
 // Explicit selections establish both boundaries, even with no useful tag.
 const exact=(text,...tokens)=>run([line(text,...tokens)],table,true);
+for (const tokens of [[],[['落ち','落ちる','v1'],['て','て','助詞'],['い','いる','verb']],
+    [['落ち','落ち','noun']]]) {
+  const marks=[];
+  run([line('屋根が落ちていたりして',...tokens)],table,false,(l,a,b)=>marks.push(l.text.slice(a,b)));
+  assert.deepEqual(marks,['落ちていたりして']);
+  assert.deepEqual(exact('落ちていたり',...tokens),[{lemma:'落ちる',surface:'落ちていたり',
+    tags:['て-form','ている','たり-form'],before:'',after:''}]);
+}
+assert.deepEqual(exact('行ったりして'),[]);
+assert.deepEqual(exact('落ちていたりし'),[]);
 // Some cards use the inflected spelling as their dictionary headword.
 for (const tokens of [[], [['稼げる','稼ぐ','v5g']], [['稼げる','稼げる','v1']], [['稼げ','稼げる']], [['稼','稼','noun']]]) {
   const [hit]=run([line('一億円稼げるように願う。',...tokens)],table);
@@ -216,6 +246,8 @@ function displayed(result) {
   return body.children[0].children[0].children.map(node=>node.text);
 }
 assert.deepEqual(displayed(exact('持って')[0]),['持つ','て-form']);
+assert.deepEqual(displayed(exact('落ちていたり')[0]),['落ちる','て-form','ている','たり-form']);
+assert.deepEqual(displayed(exact('落ちていたりして')[0]),['落ちる','て-form','ている','たり-form','する → して']);
 assert.deepEqual(displayed(exact('稼げる')[0]),['稼ぐ','Potential (can)']);
 assert.deepEqual(displayed(exact('聞き取れない')[0]),['聞き取る','Potential (can’t)','Negative']);
 assert.deepEqual(displayed(exact('読めなかった')[0]),['読む','Potential (couldn’t)','Negative','Past']);
