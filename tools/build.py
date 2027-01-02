@@ -62,7 +62,7 @@ def replace_icon(js):
 stats=txt('stats.js')
 head,body=stats.split('// ==/UserScript==',1)
 header=replace_icon(re.sub(r'^// @(require|grant|connect)\s+.*\n','',head,flags=re.M))+'// @grant        none\n// ==/UserScript==\n'
-header = re.sub(r'(?m)^// @version +.*$', '// @version      0.8.1', header)
+header = re.sub(r'(?m)^// @version +.*$', '// @version      0.8.2', header)
 # Stats embeds just the three level queries, in their original order.
 db=sqlite3.connect('file:'+str(cache/'kanji.db')+'?mode=ro',uri=True)
 levels={}
@@ -153,7 +153,12 @@ j = body.index('  function decompressData(', i)
 body = body[:i] + textwrap.indent((tools / 'snapshot.js').read_text(encoding='utf-8'), '  ') + body[j:]
 i = body.index('      idb = await initDB();')
 j = body.index('      const decompressedData =', i)
-body = body[:i] + '      const data = await readSnapshot();\n' + body[j:]
+body = body[:i] + '''      const data = await readSnapshot();
+      // Some local snapshots already contain the uncompressed SQLite file.
+      const raw = data.length >= 100 && new TextDecoder().decode(data.subarray(0, 16)) === "SQLite format 3\\0";
+''' + body[j:].replace('const decompressedData = decompressData(data);',
+                      'const decompressedData = raw ? data : decompressData(data);', 1)
+assert 'const decompressedData = raw ? data' in body
 body = body.replace('    let idb = null;\n', '').replace('      idb?.close();\n', '')
 assert 'idb.' not in body and 'initDB(' not in body
 body=body.replace('function scheduleReconcile() {\n    if (queued) return;',
@@ -227,7 +232,7 @@ src=header+'''
 // Original Migaku Custom Stats 0.3.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Original script: https://greasyfork.org/scripts/532595
 // Upstream source: https://github.com/SebastianGuadalupe/MigakuStats
-// Modified by final-cymbal on 2026-12-31 for offline dependencies, shared updates, compact layout, deck filters, forecasts and review accuracy.
+// Modified by final-cymbal on 2027-01-02 for offline dependencies, shared updates, compact layout, deck filters, forecasts and review accuracy.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
 // Source and build instructions: https://github.com/final-cymbal/migaku-userscripts
@@ -315,7 +320,7 @@ Vue 3.5.44, Pinia 3.0.3, Chart.js 4.5.1 (global assignment removed),
 Character and rank pairs come from the Migaku Kanji Addon (GPLv3).
 https://github.com/migaku-official/Migaku-Kanji-Addon
 
-Original scripts by sguadalupe, modified by final-cymbal on 2026-12-31
+Original scripts by sguadalupe, modified by final-cymbal on 2027-01-02
 https://github.com/SebastianGuadalupe/MigakuPopupExtended
 https://github.com/SebastianGuadalupe/MigakuStats
 Source, build scripts and pinned library inputs

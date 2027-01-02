@@ -180,6 +180,27 @@ for (const course of [false,true]) {
   assert.ok(matchesTracking(other,session.tracked,'suggest'));
 }
 
+// The live target can already exist as a sentence mention. Keep readings distinct.
+for (const course of [false,true]) {
+  const item=card('hard',[green(),other()]);
+  item.meta.course=course;
+  const saved=item.meta.relations;
+  const session={items:[item],fresh:[],tracked:new Map(tracked)};
+  session.mining=await indexWords(session,()=>true);
+  assert.equal(session.mining.totals.context,2);
+  const word={dictForm:'上手',secondary:'じょうず',target:true,tracked:true};
+  rememberPicker(session,item,[word]);
+  assert.equal(session.mining,null);
+  const updated=session.mining=await indexWords(session,()=>true);
+  assert.equal(updated.totals.context,1);
+  assert.equal(updated.totals.target,1);
+  assert.equal(updated.result.find(w=>w.red).reading,'じょうず');
+  rememberPicker(session,item,[word,{...word,target:false}]);
+  assert.equal(session.mining,updated);
+  assert.equal(JSON.parse(item.verified).length,2);
+  assert.equal(item.meta.relations,saved);
+}
+
 const mastered=card('easy',[term(1)]);
 mastered.meta.created=now-60*day;
 mastered.info={level:'easy',rate:9,recent:'2122222222'};

@@ -3,8 +3,10 @@
 // cannot tell us which target the learner chose.
 function targetPercent(raw) {
   if (typeof raw !== "number" && typeof raw !== "string") return null;
-  const n = Number(String(raw).trim().replace(/%$/, ""));
-  const value = n > 0 && n < 1 ? n * 100 : n;
+  const text = String(raw).trim();
+  if (!/^(?:\d+(?:[.,]\d+)?|[.,]\d+)\s*%?$/.test(text)) return null;
+  const n = Number(text.replace(/%$/, "").replace(",", "."));
+  const value = n > 0 && n < 1 && !text.endsWith("%") ? n * 100 : n;
   return value >= 50 && value <= 99.9 ? Math.round(value * 10) / 10 : null;
 }
 

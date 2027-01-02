@@ -126,8 +126,9 @@ const { readSettings, targetPercent, spacingRatio } = new Function('document', '
   ${section('function targetPercent(', 'async function fetchDueStats(')}
   return {readSettings:forecastSettings, targetPercent, spacingRatio};`)(
     doc, {getItem: key => config.get(key)}, (key, value) => config.set(key, value));
-for (const v of ['80%', 0.8, '0.8', 80]) assert.equal(targetPercent(v), 80);
-for (const v of [0, 1, NaN, -80, 120, '80 cards', true, null]) assert.equal(targetPercent(v), null);
+for (const v of ['80%', 0.8, '0.8', 80, '0,8', '80,0 %']) assert.equal(targetPercent(v), 80);
+assert.equal(targetPercent('82,5 %'),82.5);
+for (const v of [0, 1, NaN, -80, 120, '80 cards', '0.8%', '0x50', true, null]) assert.equal(targetPercent(v), null);
 stores.set('study', {passRate: 0.77});
 assert.equal(readSettings('ja', today).target, null);
 stores.set('study', {studySettings:{ja:{desiredRetention:0.85}}});

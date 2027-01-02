@@ -68,6 +68,26 @@ const cases=[
   ['食べる','食べていました','て-form|ている|Polite|Past'],
   ['落ちる','落ちていたり','て-form|ている|たり-form'],
   ['落ちる','落ちていたりして','て-form|ている|たり-form|する|て-form'],
+  ['落ちる','落ちていたら','て-form|ている|たら-form'],
+  ['帰る','帰ってきたら','て-form|てくる|たら-form'],
+  ['待つ','待ってたら','て-form|ている (short)|たら-form'],
+  ['飛ぶ','飛んじまったら','て-form|てしまう (short)|たら-form'],
+  ['見る','見てなかったら','て-form|ている (short)|Negative|Conditional たら'],
+  ['読む','読んだら','たら-form'],
+  ['言う','言ってみたら','て-form|てみる|たら-form'],
+  ['買う','買っておいたら','て-form|ておく|たら-form'],
+  ['出る','出ても','て-form|ても'],
+  ['読む','読んでも','て-form|ても'],
+  ['待つ','待っていても','て-form|ている|て-form|ても'],
+  ['教える','教えてくれた','て-form|てくれる|Past'],
+  ['読む','読んでくれ','て-form|てくれる|Request'],
+  ['待つ','待ってくれません','て-form|てくれる|Polite|Negative'],
+  ['見る','見てもらう','て-form|てもらう'],
+  ['聞く','聞いてもらいました','て-form|てもらう|Polite|Past'],
+  ['読む','読んでもらったり','て-form|てもらう|たり-form'],
+  ['する','してもらわない','て-form|てもらう|Negative'],
+  ['見せる','見せてあげた','て-form|てあげる|Past'],
+  ['言う','言ってくれなかったら','て-form|てくれる|Negative|Conditional たら'],
   ['読む','読んだりした','たり-form|する|Past'],
   ['読む','読んでたり','て-form|ている (short)|たり-form'],
   ['遊ぶ','遊んでいたりします','て-form|ている|たり-form|する|Polite'],
@@ -98,6 +118,9 @@ for (const ending of 'する して した します しました しない し�
   assert.ok(match('落ちる','v1','落ちていたり'+ending),ending);
 }
 const reject=[
+  ['読む','読んたら'],['読む','読んても'],['落ちる','落ちていだら'],
+  ['読む','読んでもら'],['言う','言ってくれった'],['する','してもらいた'],
+  ['聞く','聞いてもらない'],['見せる','見せてあげっ'],['読む','読んでてら'],
   ['落ちる','落ちているり'],['落ちる','落ちていだり'],['落ちる','落ちていたりし'],
   ['読む','読んたり'],['落ちる','落ちていたりしたり'],['落ちる','落ちていたり','noun'],
   ['飲む','飲んちゃだめ'],['食べる','食べじゃいけない'],['書く','書いてならない'],
@@ -141,6 +164,12 @@ console.log('Verb tests passed:',cases.length,'forms,',reject.length,'rejections
 const table=await load();
 assert.equal(table,'\n'+readFileSync(new URL('../src/verb-lexicon.txt',import.meta.url),'utf8'));
 const examples=[
+  ['屋根が落ちていたら危ない。','落ちていたら'],
+  ['本を読んだら分かる。','読んだら 分かる'],
+  ['聞いても答えてくれない。','聞いても 答えてくれない'],
+  ['今すぐ止まれ！','止まれ'],
+  ['弟に見せてあげました。日本語を教えてもらった。','見せてあげました 教えてもらった'],
+  ['行ったら。読んでもら。食べてくれった。聞いてもらえな。',''],
   ['屋根が落ちていたりして','落ちていたりして'],
   ['本を読んだり書いたりする。','読んだり 書いたりする'],
   ['人は住んでいないんですけどもう屋根が落ちていたりして心配なくらい壊れていますね','住んでいない 落ちていたりして 壊れています'],
@@ -197,6 +226,10 @@ for (const tokens of [[],[['落ち','落ちる','v1'],['て','て','助詞'],['�
     tags:['て-form','ている','たり-form'],before:'',after:''}]);
 }
 assert.deepEqual(exact('行ったりして'),[]);
+assert.deepEqual(exact('行ったら'),[]);
+assert.deepEqual(exact('行ったら',['行っ','行く'])[0].tags,['たら-form']);
+assert.deepEqual(exact('落ちていたら')[0].tags,['て-form','ている','たら-form']);
+assert.deepEqual(exact('教えてもらったら')[0].tags,['て-form','てもらう','たら-form']);
 assert.deepEqual(exact('落ちていたりし'),[]);
 // Some cards use the inflected spelling as their dictionary headword.
 for (const tokens of [[], [['稼げる','稼ぐ','v5g']], [['稼げる','稼げる','v1']], [['稼げ','稼げる']], [['稼','稼','noun']]]) {
@@ -248,6 +281,15 @@ function displayed(result) {
 assert.deepEqual(displayed(exact('持って')[0]),['持つ','て-form']);
 assert.deepEqual(displayed(exact('落ちていたり')[0]),['落ちる','て-form','ている','たり-form']);
 assert.deepEqual(displayed(exact('落ちていたりして')[0]),['落ちる','て-form','ている','たり-form','する → して']);
+assert.deepEqual(displayed(exact('読んでもいい')[0]),['読む','OK to','でも + いい']);
+assert.deepEqual(displayed(exact('稼げたりした')[0]),['稼ぐ','Potential','たり-form','する','Past']);
+const notes = element();
+render(notes,['飛んじまったら','待ってたら','待っていても'].map(s=>exact(s)[0]));
+const messages=notes.children.flatMap(row=>row.children.filter(n=>n.tag==='small').map(n=>n.text));
+assert.ok(messages.includes('Full form · 飛んでしまったら'));
+assert.ok(messages.includes('Full form · 待っていたら'));
+assert.ok(messages.some(text=>text.includes('even if')));
+assert.ok(!messages.some(text=>text.includes('なくても')));
 assert.deepEqual(displayed(exact('稼げる')[0]),['稼ぐ','Potential (can)']);
 assert.deepEqual(displayed(exact('聞き取れない')[0]),['聞き取る','Potential (can’t)','Negative']);
 assert.deepEqual(displayed(exact('読めなかった')[0]),['読む','Potential (couldn’t)','Negative','Past']);

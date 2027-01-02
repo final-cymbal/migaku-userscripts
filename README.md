@@ -66,7 +66,7 @@ The [study summary](https://study.migaku.com/study-summary) shows today's correc
 
 Open **Statistics → Review accuracy** for the selected decks. **Daily** shows the last 7 or 28 days, including today. Use the arrows to browse earlier periods. Each graded card counts once per study day. A miss still counts after a successful retry. New-card introductions are excluded. **Overall** uses the card counts, so a busy day weighs more than a short one.
 
-**By time** groups the same results by the local time of the first graded attempt. A review before 04:00 belongs to the previous study day. Cards without a usable time count toward daily accuracy only.
+**By time** groups the same results by the local time of the first graded attempt. A review before 04:00 belongs to the previous study day. If any attempt is missing a timestamp, the chart checks other saved time fields and time-based IDs. Cards without a reliable time count toward daily accuracy only.
 
 ### How many cards will I see next week?
 
@@ -106,6 +106,8 @@ Tap **Verbs** to underline every recognized verb in the tappable text at the top
 
 - **Potential (can)** shows how a godan verb changes to express ability. **稼ぐ → 稼げる** means “to earn → can earn”. **読めなかった** shows **読む → 読める** with negative and past labels. The picker leaves **ように** outside the underline. Some spellings, such as **開ける**, are also verbs in their own right, so the script avoids assuming they mean “can”.
 - **たり-form** can give one example among others. In **落ちる → 落ちている → 落ちていたり**, the た belongs to the listing form. You can also select **落ちていたりして** to see how **する** becomes **して**. The ending in **読んだりした** adds past tense.
+- Compare **落ちていたら** (“if it has fallen”) with **落ちていたり**. The picker also recognizes **聞いても** (“even if I ask”) and keeps the permission ending together in **読んでもいい** (“you may read it”).
+- **教えてくれた**, **教えてもらった** and **教えてあげた** show the helper verb that tells you who did something for whom. The breakdown also works on visible text offline.
 - Complete expressions get a meaning label. **帰らなくてはいけない** means “must go home”, **帰ってはいけない** means “must not go home”, **帰らなくてもいい** means “don’t have to go home” and **帰ってもいい** means “OK to go home”.
 - The picker also recognizes common spoken forms such as **しなきゃいけない** and **飲んじゃダメ**. Short endings like **なきゃ** or **ないと** can express a condition or imply an obligation. The popup explains both possibilities. When selecting **しなければいけないと**, the final **と** stays outside the underlined verb.
 - The script checks visible lines even when Migaku tags only one word. It uses a local list of kanji verbs and kanji or katakana する compounds and can use Migaku’s dictionary tags to resolve ambiguous forms. If nothing matches, it can also ask Migaku’s Japanese parser for untagged lines.
@@ -169,7 +171,7 @@ The dropdown beside the deck selector filters Japanese cards by word tracking. T
 
 Choose **All → To track** to see the extra **7/10** suggestions. The ten with the most lifetime misses qualify after your other filters apply. **Hard** still means below 70%. For a sentence, choose the word yourself.
 
-A green check shows matching words. **Track** counts distinct word and reading pairs from saved links and dictionary tokens, including those on mined cards. **Track 0** means none matched. A plain **Track** means the count is unavailable. Opening the picker checks the live word list and updates the row for this session, including any separately tracked kanji.
+A green check shows matching words. **Track** counts distinct word and reading pairs from saved links and dictionary tokens, including those on mined cards. **Track 0** means none matched. A plain **Track** means the count is unavailable. Opening the picker checks the live word list and updates the row for this session, including any separately tracked kanji. If it confirms a target previously listed only in a sentence, that card counts once as a target for the same reading.
 
 **Track a word from a difficult card** by selecting **Track** beside a Japanese custom or unlocked course card. This opens the same picker as in Study and works even without PopupExtended installed.
 

@@ -73,5 +73,18 @@ db.run('UPDATE review SET id = 42 WHERE cardId = 22');
 db.run('UPDATE review SET id = ? WHERE day = ?', [at(24,7), today-1]);
 assert.deepEqual(all().days, result.days);
 assert.deepEqual(all().timed, {total:2,misses:1});
+// Partly missing dates must not move a morning failure to its evening retry.
+db.run('ALTER TABLE review ADD COLUMN created INTEGER');
+db.run('UPDATE review SET created=id WHERE id=?',[at(28,18)]);
+db.run('UPDATE review SET created=? WHERE cardId=21',[at(30,8)]);
+assert.deepEqual(all().times,[
+  {total:0,misses:0}, {total:1,misses:1}, {total:1,misses:0}, {total:0,misses:0}
+]);
+db.run('UPDATE review SET id=43 WHERE id=?',[at(28,6)]);
+assert.deepEqual(all().timed,{total:1,misses:0});
+assert.deepEqual(all().days,result.days);
+db.run('ALTER TABLE review ADD COLUMN reviewTime INTEGER');
+db.run('UPDATE review SET reviewTime=? WHERE cardId=11 AND day=?',[at(28,8)/1000,today]);
+assert.deepEqual(all().times[1],{total:1,misses:1});
 db.close();
 console.log('Daily and local-time review accuracy passed');

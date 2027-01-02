@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Custom Stats
 // @namespace    http://tampermonkey.net/
-// @version      0.8.1
+// @version      0.8.2
 // @author       sguadalupe
 // @description  More stats for Migaku Memory.
 // @license      GPL-3.0
@@ -17,7 +17,7 @@
 // Original Migaku Custom Stats 0.3.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Original script: https://greasyfork.org/scripts/532595
 // Upstream source: https://github.com/SebastianGuadalupe/MigakuStats
-// Modified by final-cymbal on 2026-12-31 for offline dependencies, shared updates, compact layout, deck filters, forecasts and review accuracy.
+// Modified by final-cymbal on 2027-01-02 for offline dependencies, shared updates, compact layout, deck filters, forecasts and review accuracy.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
 // Source and build instructions: https://github.com/final-cymbal/migaku-userscripts
@@ -5381,7 +5381,9 @@ line.match(/(\w+\.vue[?:])/)
       dbState.isLoading = true;
       dbState.error = null;
       const data = await readSnapshot();
-      const decompressedData = decompressData(data);
+      // Some local snapshots already contain the uncompressed SQLite file.
+      const raw = data.length >= 100 && new TextDecoder().decode(data.subarray(0, 16)) === "SQLite format 3\0";
+      const decompressedData = raw ? data : decompressData(data);
       if (!decompressedData) {
         dbState.error = "Failed to decompress database data";
         dbState.isLoading = false;
@@ -5773,8 +5775,10 @@ line.match(/(\w+\.vue[?:])/)
   // cannot tell us which target the learner chose.
   function targetPercent(raw) {
     if (typeof raw !== "number" && typeof raw !== "string") return null;
-    const n = Number(String(raw).trim().replace(/%$/, ""));
-    const value = n > 0 && n < 1 ? n * 100 : n;
+    const text = String(raw).trim();
+    if (!/^(?:\d+(?:[.,]\d+)?|[.,]\d+)\s*%?$/.test(text)) return null;
+    const n = Number(text.replace(/%$/, "").replace(",", "."));
+    const value = n > 0 && n < 1 && !text.endsWith("%") ? n * 100 : n;
     return value >= 50 && value <= 99.9 ? Math.round(value * 10) / 10 : null;
   }
 
@@ -11745,11 +11749,14 @@ line.match(/(\w+\.vue[?:])/)
   // Use the earliest attempt to group by local time, never the successful retry.
   function readAccuracy(db, lang, deck, start, end) {
     const cols = new Set(db.exec('PRAGMA table_info(review)')[0].values.map(row => row[1].toLowerCase()));
-    const stamp = ['created', 'timestamp', 'reviewtime', 'id'].find(name => cols.has(name));
+    // MIN ignores NULL. If the first grade lacks a timestamp this could put a
+    // morning miss in the evening bucket of its retry. Only use complete columns.
+    const stamps = ['created', 'timestamp', 'reviewtime', 'id'].filter(name => cols.has(name))
+      .map(name => ', MIN(COALESCE(r.' + name + ', 0))').join('');
     const all = deck === APP_SETTINGS.DEFAULT_DECK_ID;
     const source = cols.has('deckid') ? 'JOIN deck d ON d.id = r.deckId' :
       'JOIN card c ON c.id = r.cardId JOIN deck d ON d.id = c.deckId';
-    const sql = `SELECT r.day, MIN(r.type), ${stamp ? 'MIN(r.' + stamp + ')' : 'NULL'}
+    const sql = `SELECT r.day, MIN(r.type)${stamps}
       FROM review r ${source}
       WHERE d.lang = ? AND r.del = 0 AND r.type IN (1,2) AND r.day BETWEEN ? AND ?
       ${all ? '' : 'AND d.id IN (SELECT value FROM json_each(?))'}
@@ -11763,16 +11770,19 @@ line.match(/(\w+\.vue[?:])/)
       row.total++;
       if (grade === 1) row.misses++;
     }
-    for (const [day, grade, raw] of values) {
+    for (const [day, grade, ...candidates] of values) {
       add(days[end-day], grade);
       add(total, grade);
       // Current review IDs are time-based. Ignore counters, sync times and
       // old/imported timestamps that cannot be tied to the saved study day.
-      if (!Number.isFinite(raw) || raw < 1e9) continue;
-      const date = new Date(raw < 1e11 ? raw * 1000 : raw >= 1e15 ? raw / 1000 : raw);
-      if (getChartDayNumber(getStudyDate(date)) !== day) continue;
-      add(times[Math.floor(date.getHours()/6)], grade);
-      add(timed, grade);
+      for (const raw of candidates) {
+        if (!Number.isFinite(raw) || raw < 1e9) continue;
+        const date = new Date(raw < 1e11 ? raw * 1000 : raw >= 1e15 ? raw / 1000 : raw);
+        if (getChartDayNumber(getStudyDate(date)) !== day) continue;
+        add(times[Math.floor(date.getHours()/6)], grade);
+        add(timed, grade);
+        break;
+      }
     }
     return {days, times, total, timed};
   }

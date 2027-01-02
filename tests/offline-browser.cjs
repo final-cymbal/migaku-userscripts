@@ -29,7 +29,8 @@ async function snapshot() {
     CREATE TABLE wordHistory(language TEXT, knownStatus INTEGER, prevKnownStatus INTEGER, day INTEGER,
       del INTEGER, dictForm TEXT, secondary TEXT, partOfSpeech TEXT);
   `);
-  const data = gzipSync(db.export()).toString('base64');
+  const raw = Buffer.from(db.export());
+  const data = {compressed:gzipSync(raw).toString('base64'), raw:raw.toString('base64')};
   db.close();
   return data;
 }
@@ -70,7 +71,7 @@ async function run(browser, mobile, data) {
       tx.objectStore('data').put({data:bytes},1);
       tx.oncomplete = () => {conn.close();resolve()};
     };
-  }),data);
+  }),data.compressed);
   await context.setOffline(true);
   assert.equal(await page.evaluate(()=>navigator.onLine),false);
   for (const content of [source('Migaku-Mobile'),source('Migaku-Card-Badge'),stats,source('MigakuPopupExtended')]) {
@@ -89,19 +90,32 @@ async function run(browser, mobile, data) {
       const fields=academy?'CourseStudyCard__fields':detail?'CardDetailsContent__fields':'StudyCard__fields';
       document.querySelector('main').innerHTML=`<div id="${detail?'detail':'study-content'}" style="padding:140px 20px">
         <div class="${academy?(detail?'CourseCardPage':'StudyCardCourse'):'StudyCard'}">
-          <div class="${fields}"><p>猫</p><p>稼げる。</p><p>屋根が落ちていたりして</p><span hidden>秘密</span></div>
+          <div class="${fields}"><p>猫</p><p>稼げる。</p><p>屋根が落ちていたりして</p>
+            <p>聞いても答えてくれない。</p><span hidden>秘密</span>
+            <div id="other-side" style="opacity:0"><span>犬を見た。</span></div></div>
         </div></div>`;
       document.getElementById('app').__vue_app__.config.globalProperties.$pinia._s.set('list',
         {currentCardDetail:academy && detail ? {cardId:id,deckId:2}:null});
     },{route,academy});
     await page.locator('#mgk-review-badge #no').filter({hasText:academy?'1':'0'}).waitFor();
     assert.equal(await page.locator('#mgk-review-badge #no').textContent(),academy?'1':'0');
+    if(route==='/study/'){
+      const count=tools.locator('#actions .count').first();
+      assert.equal(await count.textContent(),'7');
+      if(academy){
+        const side=page.locator('#other-side');
+        await side.evaluate(el=>el.style.opacity='1');
+        await tools.locator('.count').filter({hasText:/^9$/}).waitFor();
+        await side.evaluate(el=>el.style.opacity='0');
+        await tools.locator('.count').filter({hasText:/^7$/}).waitFor();
+      }
+    }
     await press(tools.getByRole('button',{name:/Kanji/}).first());
     const dialog=tools.locator('dialog');
     await dialog.getByText('Test note').waitFor();
     assert.match(await dialog.innerText(),/Saved cat story/);
     assert.equal(await dialog.locator('.MPKT__edit').count(),0);
-    assert.doesNotMatch(await dialog.innerText(),/秘密/);
+    assert.doesNotMatch(await dialog.innerText(),/秘密|犬/);
     await press(dialog.getByRole('button',{name:/稼/}));
     await dialog.getByText(/earn money/).waitFor();
     assert.match(await dialog.innerText(),/かせ.ぐ/);
@@ -109,6 +123,7 @@ async function run(browser, mobile, data) {
     await press(done);
     await press(tools.getByRole('button',{name:'Verbs'}));
     await dialog.locator('u').filter({hasText:'稼げる'}).waitFor();
+    assert.deepEqual(await dialog.locator('u').allTextContents(),['稼げる','落ちていたりして','聞いても','答えてくれない']);
     const listing=dialog.locator('.verbText > div').filter({hasText:'屋根'});
     assert.equal((await listing.locator('[data-verb]').allTextContents()).join(''),'落ちていたりして');
     await press(listing.getByRole('button',{name:'落',exact:true}));
@@ -144,6 +159,26 @@ async function run(browser, mobile, data) {
   await page.locator('.MCS__forecast').waitFor();
   assert.match(await page.locator('.MCS__forecast').innerText(),/2 scheduled/);
   assert.equal(await page.evaluate(()=>window.lookups),0);
+  // Filter the same review history, preserving the original day's result.
+  const decks=page.locator('[data-decks]');
+  for (const [name,correct] of [['Academy','0%'],['Custom','100%']]) {
+    await press(decks);
+    await press(page.getByRole('button',{name:'Only '+name}));
+    await press(page.getByRole('button',{name:'Apply',exact:true}));
+    await page.locator('.MCS__accuracy .is-today .is-correct').filter({hasText:new RegExp('^'+correct)}).waitFor();
+    await page.locator('.MCS__forecast').filter({hasText:'1 scheduled'}).waitFor();
+  }
+  // A later sync can replace the compressed snapshot with a raw SQLite file.
+  await page.evaluate(raw=>new Promise((resolve,reject)=>{
+    const open=indexedDB.open('srs');
+    open.onsuccess=()=>{
+      const db=open.result,tx=db.transaction('data','readwrite');
+      tx.objectStore('data').put({data:Uint8Array.from(atob(raw),c=>c.charCodeAt(0))},1);
+      tx.oncomplete=()=>{db.close();resolve()};
+      tx.onabort=()=>reject(tx.error);
+    };
+    open.onerror=()=>reject(open.error);
+  }),data.raw);
   // Restore the Study API after a saved result. A live result must replace
   // that same summary without adding a second panel.
   await main.evaluate(el=>{
@@ -151,6 +186,7 @@ async function run(browser, mobile, data) {
     el.innerHTML='<div class="StudySummary__knownWord"></div>';
   });
   await summary.getByText(/Saved today/).waitFor();
+  assert.deepEqual(await summary.locator('b').allTextContents(),['50%','50%']);
   await page.route('**/assets/ApiWeb-mock.js',route=>route.fulfill({contentType:'text/javascript',
     body:'export default {Scheduler_today:()=>1,StatisticsMgr_getTotalReviewsByDay:({reviewTypes})=>reviewTypes.length===2?4:1}'}));
   if(mobile) await main.evaluate(el=>el.style.display='none');
@@ -158,6 +194,15 @@ async function run(browser, mobile, data) {
   if(mobile){
     await main.waitFor();
     assert.equal(await page.locator('html').getAttribute('data-mgk-mobile'),'dark');
+    await main.evaluate(el=>el.hidden=true);
+    assert.equal(await main.isVisible(),false);
+    await main.evaluate(el=>{
+      el.hidden=false;
+      el.style.display='flex';
+      window.dispatchEvent(new Event('pageshow'));
+    });
+    assert.equal(await main.evaluate(el=>getComputedStyle(el).display),'flex');
+    await main.evaluate(el=>el.style.display='');
   }
   await page.evaluate(()=>{
     const link=document.createElement('link');

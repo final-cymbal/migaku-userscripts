@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.14.1
+// @version      0.15.0
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.meta.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
@@ -22,7 +22,7 @@
 
 // Original MigakuPopupExtended 0.1.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Upstream project: https://github.com/SebastianGuadalupe/MigakuPopupExtended
-// Modified by final-cymbal on 2027-01-01. This fork adds Academy notes, review
+// Modified by final-cymbal on 2027-01-02. This fork adds Academy notes, review
 // shortcuts, verb breakdowns, word tracking, word previews and fallback handling.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
@@ -1963,6 +1963,16 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
     return {id,deck,course:!match,fields};
   }
 
+  // A card may keep the other side in the layout with an invisible parent.
+  // Count and offer only words on the visible side, including on Academy flips.
+  function visibleStudyText(el) {
+    if (el.closest('rt,rp,button,script,style,[hidden],[aria-hidden=true]')) return false;
+    if (el.checkVisibility) return el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
+    if (!el.getClientRects().length || getComputedStyle(el).visibility!=='visible') return false;
+    for (let node=el;node;node=node.parentElement) if (getComputedStyle(node).opacity==='0') return false;
+    return true;
+  }
+
   function wordRequest(action,data,signal,timeout=10000) {
     return new Promise(resolve=>{
       const channel=document.createElement('script');
@@ -1988,7 +1998,7 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
         catch { finish({error:'Could not read the card.'}); }
       },{once:true});
       try {
-        channel.textContent='(()=>{'+studyModule.toString()+';'+trackingWords.toString()+
+        channel.textContent='(()=>{'+studyModule.toString()+';'+trackingWords.toString()+';'+visibleStudyText.toString()+
           (data.detail ? ';'+detailFields.toString()+';'+detailCard.toString() : '')+
           ';('+action.toString()+')(document.currentScript)})()';
         document.head.append(channel);
@@ -2325,8 +2335,7 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
     ];
     const negative = [
       ['ない','Negative'],['なかった','Negative|Past'],['なくて','Negative|て-form'],
-      ['なくても','Negative|て-form|ても'],['ないで','Negative|ないで'],['なければ','Negative|Conditional ば'],
-      ['なかったら','Negative|Conditional たら']
+      ['ないで','Negative|ないで'],['なければ','Negative|Conditional ば']
     ];
     const desire = [['たい','Want to'],['たかった','Want to|Past'],['たくない','Want to|Negative'],
       ['たくなかった','Want to|Negative|Past'],['たくて','Want to|て-form']];
@@ -2343,8 +2352,19 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
       ['る','ている (short)'],['た','ている (short)|Past'],['ください','Request'],
       ['しまう','てしまう'],['しまった','てしまう|Past'],['しまって','てしまう|て-form'],
       ['おく','ておく'],['おいた','ておく|Past'],['おいて','ておく|て-form'],
-      ['みる','てみる'],['みた','てみる|Past'],['みて','てみる|て-form']
+      ['みる','てみる'],['みた','てみる|Past'],['みて','てみる|て-form'],
+      ['くれ','てくれる|Request']
     ];
+    // Only accept complete endings, including voiced forms such as 読んでもらった.
+    for (const [plain,past,te,stem,neg] of [
+      ['くれる','くれた','くれて','くれ','くれ'],['あげる','あげた','あげて','あげ','あげ'],
+      ['もらう','もらった','もらって','もらい','もらわ']
+    ]) {
+      const label='て'+plain;
+      auxiliaries.push([plain,label],[past,label+'|Past'],[te,label+'|て-form']);
+      for (const [end,tags] of polite) auxiliaries.push([stem+end,label+'|'+tags]);
+      for (const [end,tags] of negative) auxiliaries.push([neg+end,label+'|'+tags]);
+    }
     for (const [prefix,label] of [['い','ている'],['','ている (short)'],['き','てくる'],['いき','ていく'],['しまい','てしまう'],['おき','ておく'],['み','てみる']]) {
       for (const [end,tags] of polite) auxiliaries.push([prefix+end,label+'|'+tags]);
     }
@@ -2445,6 +2465,18 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
     }
 
     return function match(lemma, pos, surface) {
+      // Reuse a verified complete inflection, including a contracted auxiliary.
+      // Leave negative なくても and permissions such as てもいい intact.
+      if (/[ただ]ら$/u.test(surface)) {
+        const tags=match(lemma,pos,surface.slice(0,-1));
+        if (tags?.at(-1)!=='Past') return;
+        tags[tags.length-1]=tags.includes('Negative') ? 'Conditional たら' : 'たら-form';
+        return tags;
+      }
+      if (/[てで]も$/u.test(surface)) {
+        const tags=match(lemma,pos,surface.slice(0,-1));
+        if (tags?.at(-1)==='て-form') return [...tags,'ても'];
+      }
       // たり / だり attaches to the complete た-form, including auxiliaries.
       // It does not itself put the sentence in the past. Only a following
       // する can supply tense here, e.g. 読んでいたりした.
@@ -2483,7 +2515,6 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
           if (suffix==='って') return 'て-form|てしまう (short)|て-form';
         }
         if (surface===past) return 'Past';
-        if (surface===past+'ら') return 'たら-form';
         for (const [start,table] of [[stem,polite],[neg,negative],[stem,desire],[te,auxiliaries]]) {
           if (!surface.startsWith(start)) continue;
           const found=table.find(([end])=>surface===start+end);
@@ -2667,7 +2698,7 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
     for (const line of lines) {
       const {text,tokens}=line;
       const anchors=new Map(tokens.map(t=>[t.start,t]));
-      let listEnd=-1;
+      let clauseEnd=-1;
       for (let start=0; start<text.length && (!exact || start===0); start++) {
         const ch=text[start], token=anchors.get(start), options=new Map();
         const add=({lemma,pos,stem})=>{
@@ -2681,8 +2712,8 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
         // Inside an apparent compound, require an explicit word boundary
         // rather than reporting its final verb as an independent word.
         const left=text[start-1] || '';
-        const boundary=start===listEnd || !left || !/[ぁ-ゖ]/u.test(left) || /[をはがにもへとのでてくどず]/u.test(left) ||
-          /(?:どう|こう|もう|そう|あまり|やはり|やっぱり|から|なら|まで|まだ|また|より|ずつ|かなり|[くぐ]らい|しっかり|ゆっくり|っきり)$/.test(text.slice(0,start));
+        const boundary=start===clauseEnd || !left || !/[ぁ-ゖ]/u.test(left) || /[をはがにもへとのでてくどず]/u.test(left) ||
+          /(?:どう|こう|もう|そう|あまり|やはり|やっぱり|から|なら|まで|まだ|また|より|ずつ|すぐ|かなり|[くぐ]らい|しっかり|ゆっくり|っきり)$/.test(text.slice(0,start));
         if ((boundary || token) && /[\p{Unified_Ideograph}ァ-ヺ]/u.test(ch) &&
             !(!token && /[ァ-ヺー]/u.test(ch) && /[ァ-ヺー]/u.test(left))) {
           for (const entry of entries(ch)) add(entry);
@@ -2741,8 +2772,9 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
         if (!anchored && /なで$/.test(before) && /^(?:下ろ|上げ)/.test(item.surface)) continue;
         // Mark every occurrence, even when the list shows its breakdown only once.
         onMatch?.(line,start,start+item.surface.length);
-        // A verified たり can start the next item without a comma.
-        if (item.tags.at(-1)==='たり-form') listEnd=start+item.surface.length;
+        // Another verb can immediately follow a verified listing or condition.
+        if (['たり-form','たら-form','Conditional たら','Conditional ば'].includes(item.tags.at(-1)))
+          clauseEnd=start+item.surface.length;
         start+=item.surface.length-1;
         const key=item.lemma+'|'+item.surface;
         if (results.length>=12 || seen.has(key)) continue;
@@ -2766,7 +2798,7 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
       // A た-form before a noun can describe a state, e.g. 困った子供.
       const modifies=tags.at(-1)==='Past' && /^[\p{Unified_Ideograph}ァ-ヺ]/u.test(after);
       const labels=tags.map(tag=>tag==='Plain' ? 'Dictionary form' : tag==='Past' && modifies ? 'た-form' : tag);
-      if (tags[0]==='Potential') {
+      if (tags[0]==='Potential' && tags.every(t=>['Potential','Polite','Past','Negative'].includes(t))) {
         const past=tags.includes('Past') && !modifies;
         const ability=tags.includes('Negative') ? (past?'couldn’t':'can’t') : (past?'could':'can');
         labels[0]='Potential ('+ability+')';
@@ -2792,7 +2824,7 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
           : 'れる can mark passive voice, respect or a spontaneous response. Context decides.'));
       }
       if (tags.includes('ている (short)')) {
-        const full=surface.replace(/([てで])(?=る$|た(?:り|$)|て$|ま[すしせ]|な[いかくけ])/u,'$1い');
+        const full=surface.replace(/([てで])(?=る$|た(?:[らり]|$)|ても?$|ま[すしせ]|な[いかくけ])/u,'$1い');
         if (full!==surface) row.append(createElement('small','','Full form · '+full));
       }
       if (tags.some(t=>t.startsWith('ている'))) {
@@ -2801,6 +2833,11 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
       if (tags.includes('たり-form')) {
         row.append(createElement('small','','〜たり / 〜だり can list examples (“…among other things”). It uses the た-form without making the sentence past tense.'));
       }
+      if (tags.includes('たら-form') || tags.includes('Conditional たら'))
+        row.append(createElement('small','','〜たら / 〜だら can mean “if”, “when” or “once”.'));
+      if (tags.includes('てくれる')) row.append(createElement('small','','てくれる · someone does something for me or someone on my side.'));
+      if (tags.includes('てもらう')) row.append(createElement('small','','てもらう · have someone do something for you.'));
+      if (tags.includes('てあげる')) row.append(createElement('small','','てあげる · do something for someone else.'));
       if (tags.includes('てみる')) row.append(createElement('small','','てみる means trying an action to see what happens.'));
       if (tags.includes('ておく')) row.append(createElement('small','','ておく can mean doing something in advance or keeping it that way.'));
       if (tags.includes('Conditional (short)')) {
@@ -2810,10 +2847,11 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
         row.append(createElement('small','','ないと can mean “if … doesn’t” or imply “have to …” when the rest is left out. と can also mark a quote.'));
       }
       if (tags.includes('も + する')) row.append(createElement('small','','Stem + もしない · “doesn’t even …”'));
-      if (tags.includes('ても')) row.append(createElement('small','','なくても means “even if … doesn’t” or “without …”.'));
+      if (tags.includes('ても')) row.append(createElement('small','',surface.endsWith('なくても')
+        ? 'なくても means “even if … doesn’t” or “without …”.' : '〜ても / 〜でも can mean “even if” or “even though”.'));
       if (tags.includes('てくる')) row.append(createElement('small','','てくる can indicate movement toward the speaker or a change up to a point in time.'));
       if (tags.includes('てしまう (short)')) {
-        const ending=surface.match(/(?:じゃ|じま|ちゃ|ちま)(?:う|った|って)(?=り|$)/u);
+        const ending=surface.match(/(?:じゃ|じま|ちゃ|ちま)(?:う|った|って)(?=[らりも]|$)/u);
         if (ending) {
           const full=surface.slice(0,ending.index)+(/^[じ]/.test(ending[0])?'で':'て')+'しま'+surface.slice(ending.index+2);
           row.append(createElement('small','','Full form · '+full));
@@ -3198,8 +3236,7 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
         let text='';
         while (walker.nextNode()) {
           const el=walker.currentNode.parentElement;
-          if (!el.closest('rt,rp,button,script,style,[hidden],[aria-hidden=true]') &&
-              el.getClientRects().length && getComputedStyle(el).visibility==='visible') {
+          if (visibleStudyText(el)) {
             text+=walker.currentNode.nodeValue;
           }
         }
@@ -3245,7 +3282,7 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
         cardObserver.disconnect();
         observed=container;
         if (container) cardObserver.observe(container,{subtree:true,childList:true,characterData:true,
-          attributes:true,attributeFilter:['class','hidden','aria-hidden','data-mgk-tracking',
+          attributes:true,attributeOldValue:true,attributeFilter:['class','style','hidden','aria-hidden','data-mgk-tracking',
             'data-mgk-term','data-mgk-secondary','data-mgk-term-reading','data-mgk-part-of-speech']});
       }
       if (!node) { if (host.isConnected) host.remove(); return; }
@@ -3259,8 +3296,13 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
       const before=current;
       sync();
       if (!current || current!==before) return;
+      // Ignore transforms during swipes. Academy can flip by changing only
+      // the inline style of a child, with no replaced fields or class change.
+      const visibility=css=>css?.match(/(?:^|;)\s*(?:display|visibility|opacity)\s*:[^;]*/gi)?.join('');
       const changes=records.filter(r=>current.contains(r.target) &&
-        (r.attributeName!=='class' || r.target===current));
+        (r.attributeName!=='class' || r.target===current) &&
+        (r.attributeName!=='style' || (current.classList.contains('CourseStudyCard__fields') &&
+          visibility(r.oldValue)!==visibility(r.target.getAttribute('style')))));
       if (!changes.length) return;
       const content=changes.some(r=>r.attributeName!=='data-mgk-tracking');
       if (dialog.open) {
@@ -3382,8 +3424,7 @@ Dictionary data under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.
       const elements=new Map();
       const japanese=/[\p{Unified_Ideograph}\p{Script=Hiragana}\p{Script=Katakana}]/u;
       const first=s=>typeof s==='string' ? s.split(',')[0].trim() : '';
-      const show = el=>el.getClientRects().length && getComputedStyle(el).visibility==='visible' &&
-        !el.closest('rt,rp,button,script,style,[hidden],[aria-hidden=true]');
+      const show = visibleStudyText;
       for (const el of node.querySelectorAll('[data-mgk-term]')) {
         if (!show(el)) continue;
         const d=el.dataset;

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MigakuPopupExtended
 // @namespace    http://tampermonkey.net/
-// @version      0.14.1
+// @version      0.15.0
 // @homepageURL  https://github.com/final-cymbal/migaku-userscripts
 // @updateURL    https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.meta.js
 // @downloadURL  https://raw.githubusercontent.com/final-cymbal/migaku-userscripts/main/MigakuPopupExtended.user.js
@@ -22,7 +22,7 @@
 
 // Original MigakuPopupExtended 0.1.0. Copyright (C) sguadalupe (SebastianGuadalupe).
 // Upstream project: https://github.com/SebastianGuadalupe/MigakuPopupExtended
-// Modified by final-cymbal on 2027-01-01. This fork adds Academy notes, review
+// Modified by final-cymbal on 2027-01-02. This fork adds Academy notes, review
 // shortcuts, verb breakdowns, word tracking, word previews and fallback handling.
 // Distributed under the GNU General Public License, version 3, without warranty.
 // The full license follows the code. Bundled libraries retain their own notices.
@@ -1946,8 +1946,7 @@
         let text='';
         while (walker.nextNode()) {
           const el=walker.currentNode.parentElement;
-          if (!el.closest('rt,rp,button,script,style,[hidden],[aria-hidden=true]') &&
-              el.getClientRects().length && getComputedStyle(el).visibility==='visible') {
+          if (visibleStudyText(el)) {
             text+=walker.currentNode.nodeValue;
           }
         }
@@ -1993,7 +1992,7 @@
         cardObserver.disconnect();
         observed=container;
         if (container) cardObserver.observe(container,{subtree:true,childList:true,characterData:true,
-          attributes:true,attributeFilter:['class','hidden','aria-hidden','data-mgk-tracking',
+          attributes:true,attributeOldValue:true,attributeFilter:['class','style','hidden','aria-hidden','data-mgk-tracking',
             'data-mgk-term','data-mgk-secondary','data-mgk-term-reading','data-mgk-part-of-speech']});
       }
       if (!node) { if (host.isConnected) host.remove(); return; }
@@ -2007,8 +2006,13 @@
       const before=current;
       sync();
       if (!current || current!==before) return;
+      // Ignore transforms during swipes. Academy can flip by changing only
+      // the inline style of a child, with no replaced fields or class change.
+      const visibility=css=>css?.match(/(?:^|;)\s*(?:display|visibility|opacity)\s*:[^;]*/gi)?.join('');
       const changes=records.filter(r=>current.contains(r.target) &&
-        (r.attributeName!=='class' || r.target===current));
+        (r.attributeName!=='class' || r.target===current) &&
+        (r.attributeName!=='style' || (current.classList.contains('CourseStudyCard__fields') &&
+          visibility(r.oldValue)!==visibility(r.target.getAttribute('style')))));
       if (!changes.length) return;
       const content=changes.some(r=>r.attributeName!=='data-mgk-tracking');
       if (dialog.open) {
@@ -2130,8 +2134,7 @@
       const elements=new Map();
       const japanese=/[\p{Unified_Ideograph}\p{Script=Hiragana}\p{Script=Katakana}]/u;
       const first=s=>typeof s==='string' ? s.split(',')[0].trim() : '';
-      const show = el=>el.getClientRects().length && getComputedStyle(el).visibility==='visible' &&
-        !el.closest('rt,rp,button,script,style,[hidden],[aria-hidden=true]');
+      const show = visibleStudyText;
       for (const el of node.querySelectorAll('[data-mgk-term]')) {
         if (!show(el)) continue;
         const d=el.dataset;

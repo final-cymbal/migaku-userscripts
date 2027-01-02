@@ -47,8 +47,8 @@ function rememberPicker(session,item,options) {
   // Keep the original snapshot separate. Picker additions are display
   // data and must never become inputs to a later tracking confirmation.
   const links=JSON.parse(item.verified || item.meta.relations || '[]');
-  const original=links.length;
-  const keys=new Set(links.map(([term,reading])=>wordKey(term,reading)));
+  const byKey=new Map(links.map(link=>[wordKey(link[0],link[1]),link]));
+  let changed=false;
   const live=new Map();
   const kanji=new Set();
   for (const word of options) {
@@ -58,14 +58,23 @@ function rememberPicker(session,item,options) {
     recordTracking(session,word);
     if (tracked && individual) kanji.add(key);
     if (tracked && (individual || !session.tracked)) live.set(key,!!target);
-    if (!individual && !keys.has(key)) {
-      links.push([dictForm,secondary,partOfSpeech,Number(!!target)]);
-      keys.add(key);
+    if (individual) continue;
+    const link=byKey.get(key);
+    if (!link) {
+      const added=[dictForm,secondary,partOfSpeech,Number(!!target)];
+      links.push(added);
+      byKey.set(key,added);
+      changed=true;
+    } else if (target && !link[3]) {
+      // The snapshot sometimes lists the target only as a sentence token.
+      // Upgrade the matching reading in this session without duplicating it.
+      link[3]=1;
+      changed=true;
     }
   }
   item.live=live;
   item.kanji=kanji;
-  if (links.length!==original) {
+  if (changed) {
     item.verified=JSON.stringify(links);
     item.words=null;
     session.mining=session.indexing=null;

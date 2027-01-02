@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Mobile
 // @namespace    local.migaku.mobile
-// @version      2.0.3
+// @version      2.0.4
 // @description  Keep Migaku in its dark palette independently of the phone’s appearance.
 // @license      GPL-3.0
 // @match        https://study.migaku.com/*
@@ -52,7 +52,8 @@
       background-color:var(--background-elevation-1,#202046)!important;
       color:var(--primary-text,#f7f6ff)!important;
     }
-    html[data-mgk-mobile="dark"][data-mgk-display-repair],html[data-mgk-mobile="dark"] [data-mgk-display-repair] { display:block!important }
+    html[data-mgk-mobile="dark"][data-mgk-display-repair]:not([hidden]),
+    html[data-mgk-mobile="dark"] [data-mgk-display-repair]:not([hidden]) { display:block!important }
   `;
   const meta = document.createElement('meta');
   meta.name = 'color-scheme';
@@ -78,11 +79,12 @@
     pin();
     const main = document.querySelector('#app main.MIGAKU-SRS');
     if (!main?.childElementCount) return;
-    // Do not unhide cards, answers, intentional screens or modal contents.
-    for (const node of [document.documentElement,document.body,document.getElementById('app'),main]) {
-      if (node && !node.hidden && getComputedStyle(node).display === 'none')
-        node.setAttribute('data-mgk-display-repair','');
-    }
+    // Let Migaku take back its flex/grid layout after a temporary blank page.
+    // Remove old overrides before measuring, then apply repairs in one batch.
+    const roots = [document.documentElement,document.body,document.getElementById('app'),main];
+    for (const node of roots) node.removeAttribute('data-mgk-display-repair');
+    const blank = roots.filter(node => !node.hidden && getComputedStyle(node).display === 'none');
+    for (const node of blank) node.setAttribute('data-mgk-display-repair','');
   }
   const boot = new MutationObserver(init);
   function init() {

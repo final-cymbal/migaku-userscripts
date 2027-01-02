@@ -175,6 +175,16 @@ function detailCard() {
   return {id,deck,course:!match,fields};
 }
 
+// A card may keep the other side in the layout with an invisible parent.
+// Count and offer only words on the visible side, including on Academy flips.
+function visibleStudyText(el) {
+  if (el.closest('rt,rp,button,script,style,[hidden],[aria-hidden=true]')) return false;
+  if (el.checkVisibility) return el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
+  if (!el.getClientRects().length || getComputedStyle(el).visibility!=='visible') return false;
+  for (let node=el;node;node=node.parentElement) if (getComputedStyle(node).opacity==='0') return false;
+  return true;
+}
+
 function wordRequest(action,data,signal,timeout=10000) {
   return new Promise(resolve=>{
     const channel=document.createElement('script');
@@ -200,7 +210,7 @@ function wordRequest(action,data,signal,timeout=10000) {
       catch { finish({error:'Could not read the card.'}); }
     },{once:true});
     try {
-      channel.textContent='(()=>{'+studyModule.toString()+';'+trackingWords.toString()+
+      channel.textContent='(()=>{'+studyModule.toString()+';'+trackingWords.toString()+';'+visibleStudyText.toString()+
         (data.detail ? ';'+detailFields.toString()+';'+detailCard.toString() : '')+
         ';('+action.toString()+')(document.currentScript)})()';
       document.head.append(channel);
